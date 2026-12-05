@@ -4,7 +4,7 @@ Market Agent is a Home Assistant panel that displays live checks from a backend 
 
 ## Configure the backend
 
-Before starting the add-on, set `workflow_service_host` in its local Home Assistant options to the hostname or address of your own HTTPS backend. This value is intentionally blank by default and is not stored in this repository. Also set `market_agent_symbol` to the instrument or data key you want the panel to display; no private or product-specific value is bundled as a default.
+Before starting the add-on, set `workflow_service_host` in its local Home Assistant options to the hostname or address of your own HTTPS backend. This value is intentionally blank by default and is not stored in this repository. Also set `market_agent_symbol` to the instrument or data key you want the panel to display; it is a label only, and must match the `Symbol` in xWeb's TradeAnalysis config, which decides what the workflow analyses; no private or product-specific value is bundled as a default.
 
 Optional settings let you provide a notification service, a login URL, or backend configuration overrides. Store any environment-specific value only in your own Home Assistant configuration.
 

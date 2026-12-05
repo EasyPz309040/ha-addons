@@ -2,11 +2,11 @@
 """Background subscriber + notifier for the Market Agent panel.
 
 Connects once to the Workflow Service's SignalR hub (/streamHub) and stays
-connected, subscribed to topic "marketagent.marketagentresultrow" - each broadcast is
-one stored result row (a preview tick of MarketAgentBackgroundService's own
+connected, subscribed to topic "tradeanalysis.tradeanalysisresultrow" - each broadcast is
+one stored result row (a preview tick of TradeAnalysisBackgroundService's own
 loop, a trigger baseline, or a billed Claude analysis - see the Workflow
 Service's own CLAUDE.md). History lives in the Workflow Service's database:
-it is loaded over GET /market-agent/GetResults, then live rows are appended
+it is loaded over GET /trade-analysis/GetResults, then live rows are appended
 by id, and after every (re)connect GetResults?afterId= catches up on what
 was missed (the topic has no replay). No
 polling: signalrcore holds one persistent connection open via
@@ -43,7 +43,7 @@ from pathlib import Path
 from pydantic import ValidationError
 from signalrcore.hub_connection_builder import HubConnectionBuilder
 
-from models import MarketAgentResultRow, SaxoAuthStatus
+from models import TradeAnalysisResultRow, SaxoAuthStatus
 
 log = logging.getLogger("market_agent")
 
@@ -106,11 +106,11 @@ def in_silence_window(now=None):
 PRICE_MOVE_THRESHOLD_PERCENT = os.environ.get("PRICE_MOVE_THRESHOLD_PERCENT", "").strip()
 VOLATILITY_THRESHOLD_PERCENT = os.environ.get("VOLATILITY_THRESHOLD_PERCENT", "").strip()
 CONFIG_URL = f"https://{XWEB_HOST}/config/Maintain"
-ANALYZE_URL = f"https://{XWEB_HOST}/claude/MarketAgentAnalyze"
-RESULTS_URL = f"https://{XWEB_HOST}/market-agent/GetResults"
-RESULT_URL = f"https://{XWEB_HOST}/market-agent/GetResult"
+ANALYZE_URL = f"https://{XWEB_HOST}/trade-analysis/Analyze"
+RESULTS_URL = f"https://{XWEB_HOST}/trade-analysis/GetResults"
+RESULT_URL = f"https://{XWEB_HOST}/trade-analysis/GetResult"
 
-TOPIC = "marketagent.marketagentresultrow"
+TOPIC = "tradeanalysis.tradeanalysisresultrow"
 # The Workflow Service's own auth-status topic - the literal name below
 # ("saxoapi.saxoauthstatus") is a wire constant coming straight from its own
 # topic-prefix-as-owner convention and must match exactly what it
@@ -118,7 +118,7 @@ TOPIC = "marketagent.marketagentresultrow"
 # downstream of it) needs to echo that, so it doesn't. Pushed the moment
 # the Workflow Service's own upstream-broker auth state actually changes
 # (login, a real refresh, or once at its own startup) - not tied to
-# marketagent.marketagentresultrow's 5-minute poll cadence at all, which is what makes
+# tradeanalysis.tradeanalysisresultrow's 5-minute poll cadence at all, which is what makes
 # the auth pill react immediately to a login instead of waiting for the
 # next preview tick.
 AUTH_TOPIC = "saxoapi.saxoauthstatus"
@@ -406,11 +406,11 @@ _history_loaded = False
 
 
 def _on_result_row(raw, notify_events=True):
-    """One marketagent.marketagentresultrow message / GetResults row. Idempotent on the
+    """One tradeanalysis.tradeanalysisresultrow message / GetResults row. Idempotent on the
     row's id, so a live row that also arrives in a REST catch-up is only
     handled once.
 
-    Validated against models.MarketAgentResultRow (mirrored from the
+    Validated against models.TradeAnalysisResultRow (mirrored from the
     Workflow Service's contract, see models.py's docstring for why it's
     hand-written rather than generated) before anything downstream trusts a
     single field off it - a rename/type change on xWeb's side now fails
@@ -424,9 +424,9 @@ def _on_result_row(raw, notify_events=True):
     """
     global _cursor
     try:
-        row = MarketAgentResultRow.model_validate(raw)
+        row = TradeAnalysisResultRow.model_validate(raw)
     except ValidationError as e:
-        log.error("marketagent.marketagentresultrow row failed schema validation: %s", e)
+        log.error("tradeanalysis.tradeanalysisresultrow row failed schema validation: %s", e)
         return
 
     with _ingest_lock:
@@ -437,6 +437,9 @@ def _on_result_row(raw, notify_events=True):
         # Baseline rows only exist so xWeb survives restarts; the panel reads
         # the baseline from each result's own Metrics.
         if row.kind == "Baseline" or row.result is None:
+            return
+        # In-depth analyses are on-demand runs on other instruments, shown in the webApp; this panel is the configured symbol's.
+        if row.kind == "InDepth":
             return
 
         entry = _entry_from_row(row, raw["result"])
@@ -491,7 +494,7 @@ def full_entry(row_id):
     try:
         with urllib.request.urlopen(f"{RESULT_URL}?id={int(row_id)}", timeout=15) as resp:
             raw = json.loads(resp.read().decode())
-        row = MarketAgentResultRow.model_validate(raw)
+        row = TradeAnalysisResultRow.model_validate(raw)
     except (urllib.error.URLError, ValueError, ValidationError) as e:
         log.warning("full result %s unavailable: %s", row_id, e)
         return None
@@ -518,7 +521,7 @@ def page_before(row_id, limit=PAGE_SIZE):
     entries = []
     for raw in rows:
         try:
-            row = MarketAgentResultRow.model_validate(raw)
+            row = TradeAnalysisResultRow.model_validate(raw)
         except ValidationError:
             continue
         if row.result is not None:  # Baseline rows have no panel entry
@@ -535,7 +538,7 @@ def _sync_history():
     notification logic, so the login/threshold state matches the live
     system without replaying old events. Afterwards: everything newer than
     the cursor, in order, as live rows - this is the post-reconnect
-    catch-up, since marketagent.marketagentresultrow has no RequestLatest replay. Held
+    catch-up, since tradeanalysis.tradeanalysisresultrow has no RequestLatest replay. Held
     under _ingest_lock so a live row can't be ingested between the fetch
     and the loop. Best-effort: a failure leaves _history_loaded False and
     the watchdog loop retries. Returns how many rows it newly ingested.
@@ -612,9 +615,9 @@ def trigger_real_run():
     a manual click getting a 401 is the clearest, most immediate signal
     that the token is actually missing right now.
     """
-    # No question: xWeb falls back to its configured MarketAgent:DefaultQuestion.
+    # No question: xWeb falls back to its configured TradeAnalysis:DefaultQuestion.
     req = urllib.request.Request(
-        ANALYZE_URL, data=json.dumps({"symbols": [SYMBOL]}).encode(), method="POST",
+        ANALYZE_URL, data=json.dumps({}).encode(), method="POST",
         headers={"Content-Type": "application/json"})
     try:
         with urllib.request.urlopen(req, timeout=60) as resp:
@@ -659,7 +662,7 @@ def _push_agent_config():
     if not body:
         return
 
-    payload = json.dumps({"name": "MarketAgent", "marketAgent": body}).encode()
+    payload = json.dumps({"name": "TradeAnalysis", "tradeAnalysis": body}).encode()
     req = urllib.request.Request(CONFIG_URL, data=payload, method="POST",
                                   headers={"Content-Type": "application/json"})
     try:
@@ -701,7 +704,7 @@ def _connect_once():
         # membership doesn't survive a reconnect either.
         hub.send("Subscribe", [TOPIC])
         hub.send("Subscribe", [AUTH_TOPIC])
-        # marketagent.marketagentresultrow has no RequestLatest replay: subscribe first,
+        # tradeanalysis.tradeanalysisresultrow has no RequestLatest replay: subscribe first,
         # then load/catch up over REST (de-duplicated on row id), so no row
         # can fall in the gap between the two.
         _sync_history()

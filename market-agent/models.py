@@ -168,8 +168,8 @@ class TriggerMetrics(_HubModel):
 
 
 class MarketWorkflowResult(_HubModel):
-    """The Result of a stored row (MarketAgentResultRow), and the response
-    of POST /market-agent/RunPreview and POST /claude/MarketAgentAnalyze.
+    """The Result of a stored row (TradeAnalysisResultRow), and the response
+    of POST /trade-analysis/RunPreview and POST /trade-analysis/Analyze.
     Field presence varies by status (see each field's comment) - mirrors
     Model.Core's own reference types being un-null-annotated, a runtime
     contract on xWeb's side too, not just here.
@@ -192,15 +192,15 @@ class MarketWorkflowResult(_HubModel):
     run_id: str | None = _dual("RunId", "runId", default=None)  # Analysis-only: claude-agent's run id
 
 
-class MarketAgentBaseline(_HubModel):
+class TradeAnalysisBaseline(_HubModel):
     """A Baseline row's payload - the trigger baseline xWeb persists."""
     price: Decimal = _dual("Price", "price")
     volatility: Decimal = _dual("Volatility", "volatility")
 
 
-class MarketAgentResultRow(_HubModel):
-    """One stored row: GET /market-agent/GetResults's element type and the
-    marketagent.marketagentresultrow topic's payload, in the same camelCase System.Text.Json
+class TradeAnalysisResultRow(_HubModel):
+    """One stored row: GET /trade-analysis/GetResults's element type and the
+    tradeanalysis.tradeanalysisresultrow topic's payload, in the same camelCase System.Text.Json
     shape. result is set for Preview/Analysis rows, baseline for Baseline
     rows. id is the cursor for ?afterId= catch-up and the de-duplication key
     between a live append and rows already fetched over REST.
@@ -210,7 +210,7 @@ class MarketAgentResultRow(_HubModel):
     symbol: str = _dual("Symbol", "symbol")
     run_at: DotNetDateTime = _dual("RunAt", "runAt")
     result: MarketWorkflowResult | None = _dual("Result", "result", default=None)
-    baseline: MarketAgentBaseline | None = _dual("Baseline", "baseline", default=None)
+    baseline: TradeAnalysisBaseline | None = _dual("Baseline", "baseline", default=None)
 
 
 class SaxoAuthStatus(_HubModel):
