@@ -4,7 +4,7 @@ Market Agent is a Home Assistant panel that displays live checks from a backend 
 
 ## Configure the backend
 
-Before starting the add-on, set `workflow_service_host` in its local Home Assistant options to the hostname or address of your own HTTPS backend. This value is intentionally blank by default and is not stored in this repository. Also set `market_agent_symbol` to the instrument or data key you want the panel to display; it is a label only, and must match the `Symbol` in xWeb's TradeAnalysis config, which decides what the workflow analyses; no private or product-specific value is bundled as a default.
+Before starting the add-on, set `workflow_service_host` in its local Home Assistant options to the hostname or address of your own HTTPS backend. This value is intentionally blank by default and is not stored in this repository. Also set `market_agent_symbol` to the instrument or data key you want the panel to display; the add-on makes sure the backend watches it (it creates or updates that symbol's workflow on every connect) and shows only that symbol's runs; no private or product-specific value is bundled as a default. `saxo_environment` (`Sim` or `Live`) is the environment that workflow reads.
 
 Optional settings let you provide a notification service, a login URL, or backend configuration overrides. Store any environment-specific value only in your own Home Assistant configuration.
 
@@ -26,11 +26,12 @@ Notifications are not sent between `silence_start` and `silence_end` (default 22
 |---|---|
 | `workflow_service_host` | Required HTTPS hostname or address for your backend. No default is bundled. |
 | `market_agent_symbol` | Required symbol or data key to display. No default is bundled. |
+| `saxo_environment` | `Sim` (default) or `Live`: the Saxo environment of the symbol's workflow. |
 | `notify_service` | Optional Home Assistant notification service name. |
 | `silence_start` | Start of the quiet period (`HH:MM`, default `22:30`); no notifications are sent until `silence_end`. |
 | `silence_end` | End of the quiet period (`HH:MM`, default `07:00`). |
 | `auth_login_url` | Optional login URL override for notifications and the status panel. |
-| `price_move_threshold_percent` | Optional backend configuration override; blank leaves backend settings unchanged. |
-| `volatility_threshold_percent` | Optional backend configuration override; blank leaves backend settings unchanged. |
+| `price_move_threshold_percent` | Optional override of the symbol's workflow setting; blank leaves it unchanged. |
+| `volatility_threshold_percent` | Optional override of the symbol's workflow setting; blank leaves it unchanged. |
 
 History is loaded from the backend's stored results as slim summary rows (newest page first, with an "Older checks" link that pages back), so the backend must have its database configured. The chart and a check's detail page fetch that one full result on demand. The add-on keeps only a bounded in-memory view and notification state under `/share/market-agent/`.

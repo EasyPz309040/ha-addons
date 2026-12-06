@@ -167,22 +167,40 @@ class TriggerMetrics(_HubModel):
     new_baseline_volatility: Decimal | None = _dual("NewBaselineVolatility", "newBaselineVolatility", default=None)
 
 
+class Candle(_HubModel):
+    """One bar of a CandleSeries: bid/ask already folded to mid by xWeb."""
+    time: DotNetDateTime = _dual("Time", "time")
+    open: Decimal | None = _dual("Open", "open", default=None)
+    high: Decimal | None = _dual("High", "high", default=None)
+    low: Decimal | None = _dual("Low", "low", default=None)
+    close: Decimal | None = _dual("Close", "close", default=None)
+    volume: Decimal | None = _dual("Volume", "volume", default=None)
+
+
+class CandleSeries(_HubModel):
+    """The candles of one instrument on one timeframe (Daily|Hourly|FiveMinute)."""
+    symbol: str = _dual("Symbol", "symbol")
+    timeframe: str = _dual("Timeframe", "timeframe")
+    candles: list[Candle] = _dual("Candles", "candles", default_factory=list)
+
+
 class MarketWorkflowResult(_HubModel):
     """The Result of a stored row (TradeAnalysisResultRow), and the response
-    of POST /trade-analysis/RunPreview and POST /trade-analysis/Analyze.
+    of POST /trade-analysis/RunCheck and POST /trade-analysis/Analyze.
     Field presence varies by status (see each field's comment) - mirrors
     Model.Core's own reference types being un-null-annotated, a runtime
     contract on xWeb's side too, not just here.
     """
-    status: str = _dual("Status", "status")  # SaxoAuthRequired|MarketClosed|TriggerNotMet|Preview|Analysis
+    status: str = _dual("Status", "status")  # Checked|Analysed|Failed (stored); Running|SaxoAuthRequired|MarketClosed (answers only)
     run_at: DotNetDateTime = _dual("RunAt", "runAt")
     public_login_url: str | None = _dual("PublicLoginUrl", "publicLoginUrl", default=None)  # present every tick
     next_retry_after: OptionalDotNetDateTime = _dual("NextRetryAfter", "nextRetryAfter", default=None)
     metrics: TriggerMetrics | None = _dual("Metrics", "metrics", default=None)
     is_market_open: bool | None = _dual("IsMarketOpen", "isMarketOpen", default=None)  # Preview-only
-    eval_candles: list[SaxoChartSample] | None = _dual("EvalCandles", "evalCandles", default=None)  # Preview-only
-    system_prompt: str | None = _dual("SystemPrompt", "systemPrompt", default=None)  # Preview-only
-    user_content: str | None = _dual("UserContent", "userContent", default=None)  # Preview-only
+    # One series per timeframe (Daily, Hourly, FiveMinute); the stream and list rows carry only the 5-minute one
+    candles: list[CandleSeries] | None = _dual("Candles", "candles", default=None)
+    user_content: str | None = _dual("UserContent", "userContent", default=None)  # Analysed only, full row only
+    error: str | None = _dual("Error", "error", default=None)  # Failed only
     signal: MarketSignalEntry | None = _dual("Signal", "signal", default=None)  # Analysis-only
     input_tokens: int | None = _dual("InputTokens", "inputTokens", default=None)  # Analysis-only
     output_tokens: int | None = _dual("OutputTokens", "outputTokens", default=None)  # Analysis-only
@@ -192,25 +210,23 @@ class MarketWorkflowResult(_HubModel):
     run_id: str | None = _dual("RunId", "runId", default=None)  # Analysis-only: claude-agent's run id
 
 
-class TradeAnalysisBaseline(_HubModel):
-    """A Baseline row's payload - the trigger baseline xWeb persists."""
-    price: Decimal = _dual("Price", "price")
-    volatility: Decimal = _dual("Volatility", "volatility")
-
-
 class TradeAnalysisResultRow(_HubModel):
     """One stored row: GET /trade-analysis/GetResults's element type and the
     tradeanalysis.tradeanalysisresultrow topic's payload, in the same camelCase System.Text.Json
-    shape. result is set for Preview/Analysis rows, baseline for Baseline
-    rows. id is the cursor for ?afterId= catch-up and the de-duplication key
-    between a live append and rows already fetched over REST.
+    shape. id is the cursor for ?afterId= catch-up and the de-duplication key
+    between a live append and rows already fetched over REST. status is
+    Checked|Analysed|Failed, origin Workflow|RunNow|AdHoc, workflow_id null
+    for an ad hoc run.
     """
     id: int = _dual("Id", "id")
-    kind: str = _dual("Kind", "kind")  # Preview|Baseline|Analysis|MarketClosed, open-ended
+    workflow_id: int | None = _dual("WorkflowId", "workflowId", default=None)
     symbol: str = _dual("Symbol", "symbol")
     run_at: DotNetDateTime = _dual("RunAt", "runAt")
+    origin: str = _dual("Origin", "origin")
+    status: str = _dual("Status", "status")
+    triggered: bool | None = _dual("Triggered", "triggered", default=None)
+    environment: str = _dual("Environment", "environment")
     result: MarketWorkflowResult | None = _dual("Result", "result", default=None)
-    baseline: TradeAnalysisBaseline | None = _dual("Baseline", "baseline", default=None)
 
 
 class SaxoAuthStatus(_HubModel):

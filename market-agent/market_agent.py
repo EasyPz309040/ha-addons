@@ -3,9 +3,8 @@
 
 Connects once to the Workflow Service's SignalR hub (/streamHub) and stays
 connected, subscribed to topic "tradeanalysis.tradeanalysisresultrow" - each broadcast is
-one stored result row (a preview tick of TradeAnalysisBackgroundService's own
-loop, a trigger baseline, or a billed Claude analysis - see the Workflow
-Service's own CLAUDE.md). History lives in the Workflow Service's database:
+one stored result row (a check by the symbol's workflow loop, or a billed
+Claude analysis - see the Workflow Service's own CLAUDE.md). History lives in the Workflow Service's database:
 it is loaded over GET /trade-analysis/GetResults, then live rows are appended
 by id, and after every (re)connect GetResults?afterId= catches up on what
 was missed (the topic has no replay). No
@@ -63,6 +62,8 @@ log = logging.getLogger("market_agent")
 # needed to change here.
 XWEB_HOST = os.environ.get("XWEB_HOST", "").strip() or "xweb.kumuruku.com"
 SYMBOL = os.environ.get("MARKET_AGENT_SYMBOL", "").strip() or "XAGUSD"
+# The Saxo environment of the workflow this panel watches; every request names it. Sim unless set to Live.
+ENVIRONMENT = "Live" if os.environ.get("SAXO_ENVIRONMENT", "").strip().lower() == "live" else "Sim"
 NOTIFY_SERVICE = os.environ.get("NOTIFY_SERVICE", "").strip()
 SUPERVISOR_TOKEN = os.environ.get("SUPERVISOR_TOKEN", "")
 
@@ -105,7 +106,7 @@ def in_silence_window(now=None):
 # already has configured).
 PRICE_MOVE_THRESHOLD_PERCENT = os.environ.get("PRICE_MOVE_THRESHOLD_PERCENT", "").strip()
 VOLATILITY_THRESHOLD_PERCENT = os.environ.get("VOLATILITY_THRESHOLD_PERCENT", "").strip()
-CONFIG_URL = f"https://{XWEB_HOST}/config/Maintain"
+WORKFLOW_URL = f"https://{XWEB_HOST}/trade-analysis/MaintainWorkflow"
 ANALYZE_URL = f"https://{XWEB_HOST}/trade-analysis/Analyze"
 RESULTS_URL = f"https://{XWEB_HOST}/trade-analysis/GetResults"
 RESULT_URL = f"https://{XWEB_HOST}/trade-analysis/GetResult"
@@ -291,6 +292,11 @@ def _entry_from_row(row, result):
     RunAt, and RowId its database id (the key for GetResult and paging), so
     an entry keeps the same identity across add-on restarts."""
     entry = _pascal(result)
+    # The panel's own vocabulary for a result: a check is a "Preview", an answered analysis an "Analysis".
+    entry["Status"] = {"Checked": "Preview", "Analysed": "Analysis"}.get(row.status, row.status)
+    # The chart reads the 5-minute series; xWeb now sends it as one CandleSeries among the others.
+    series = next((c for c in entry.get("Candles") or [] if c.get("Timeframe") == "FiveMinute"), None)
+    entry["EvalCandles"] = series.get("Candles", []) if series else []
     entry["RowId"] = row.id
     entry["receivedAt"] = row.run_at.timestamp()
     return entry
@@ -434,12 +440,12 @@ def _on_result_row(raw, notify_events=True):
             return
         _seen_ids.add(row.id)
         _cursor = row.id if _cursor is None else max(_cursor, row.id)
-        # Baseline rows only exist so xWeb survives restarts; the panel reads
-        # the baseline from each result's own Metrics.
-        if row.kind == "Baseline" or row.result is None:
+        # The baseline is on each result's own Metrics. Runs of other symbols or the other Saxo environment are for the webApp;
+        # this panel is the configured symbol's, in its environment.
+        if row.result is None or row.symbol.upper() != SYMBOL.upper() or row.environment != ENVIRONMENT:
             return
-        # In-depth analyses are on-demand runs on other instruments, shown in the webApp; this panel is the configured symbol's.
-        if row.kind == "InDepth":
+        # A failed analysis has no answer to show here.
+        if row.status == "Failed":
             return
 
         entry = _entry_from_row(row, raw["result"])
@@ -473,6 +479,7 @@ def _on_result_row(raw, notify_events=True):
 
 
 def _fetch_rows(**params):
+    params = {"symbol": SYMBOL, "env": ENVIRONMENT, **params}
     query = urllib.parse.urlencode({k: v for k, v in params.items() if v is not None})
     with urllib.request.urlopen(f"{RESULTS_URL}?{query}", timeout=15) as resp:
         return json.loads(resp.read().decode())
@@ -514,7 +521,7 @@ def page_before(row_id, limit=PAGE_SIZE):
     Returns None if the call fails; a page shorter than `limit` means there
     is nothing older still."""
     try:
-        rows = _fetch_rows(beforeId=int(row_id), limit=limit)
+        rows = _fetch_rows(symbol=SYMBOL, env=ENVIRONMENT, beforeId=int(row_id), limit=limit)
     except (urllib.error.URLError, ValueError) as e:
         log.warning("older results page unavailable: %s", e)
         return None
@@ -524,7 +531,7 @@ def page_before(row_id, limit=PAGE_SIZE):
             row = TradeAnalysisResultRow.model_validate(raw)
         except ValidationError:
             continue
-        if row.result is not None:  # Baseline rows have no panel entry
+        if row.result is not None and row.status != "Failed":
             entries.append(_entry_from_row(row, raw["result"]))
     return {"entries": entries, "count": len(rows)}
 
@@ -532,8 +539,7 @@ def page_before(row_id, limit=PAGE_SIZE):
 def _sync_history():
     """Brings the panel's entries up to date from GetResults.
 
-    First success: loads recent Preview, Analysis and MarketClosed rows
-    (the latter carries NextRetryAfter for the panel's reopen line) as history
+    First success: loads recent Checked and Analysed rows as history
     (no notifications) and runs only the newest Preview row through the
     notification logic, so the login/threshold state matches the live
     system without replaying old events. Afterwards: everything newer than
@@ -551,15 +557,14 @@ def _sync_history():
                 for raw in _fetch_rows(afterId=_cursor, limit=600):
                     _on_result_row(raw)
                 return len(_seen_ids) - before
-            rows = (_fetch_rows(kind="Preview", limit=MAX_ENTRIES)
-                    + _fetch_rows(kind="Analysis", limit=MAX_ANALYSIS_ENTRIES)
-                    + _fetch_rows(kind="MarketClosed", limit=MAX_CLOSED_ENTRIES))
+            rows = (_fetch_rows(status="Checked", limit=MAX_ENTRIES)
+                    + _fetch_rows(status="Analysed", limit=MAX_ANALYSIS_ENTRIES))
         except Exception as e:
             log.warning("market agent history sync failed: %s", e)
             return 0
         rows.sort(key=lambda r: r.get("id", 0))
         fresh = _cursor is None
-        last_preview = max((r["id"] for r in rows if r.get("kind") == "Preview"), default=None)
+        last_preview = max((r["id"] for r in rows if r.get("status") == "Checked"), default=None)
         for raw in rows:
             _on_result_row(raw, notify_events=fresh and raw.get("id") == last_preview)
         _history_loaded = True
@@ -615,9 +620,10 @@ def trigger_real_run():
     a manual click getting a 401 is the clearest, most immediate signal
     that the token is actually missing right now.
     """
-    # No question: xWeb falls back to its configured TradeAnalysis:DefaultQuestion.
+    # No question: xWeb falls back to its configured TradeAnalysis:DefaultQuestion. xWeb answers at once with Running; the Analysed
+    # row arrives on the topic when the run ends.
     req = urllib.request.Request(
-        ANALYZE_URL, data=json.dumps({}).encode(), method="POST",
+        ANALYZE_URL, data=json.dumps({"symbol": SYMBOL, "environment": ENVIRONMENT}).encode(), method="POST",
         headers={"Content-Type": "application/json"})
     try:
         with urllib.request.urlopen(req, timeout=60) as resp:
@@ -633,22 +639,15 @@ def trigger_real_run():
 
 
 def _push_agent_config():
-    """Pushes configured thresholds to the Workflow Service's
-    unified config endpoint. Called from _on_open - on every (re)connect,
-    not just once at add-on startup. That's what makes this self-healing:
-    an xWeb redeploy wipes its own App_Data (including this config), but
-    the same redeploy also drops this connection, so the very next
-    reconnect re-pushes it automatically - no restart of this add-on
-    required. Covers a HA config change too, since saving one restarts
-    this add-on, and startup is itself a first connect.
+    """Makes sure the Workflow Service watches this panel's symbol, and pushes the configured thresholds to that workflow
+    (POST /trade-analysis/MaintainWorkflow, which creates the workflow of the symbol and environment when there is none, so
+    its loop starts). Called from _on_open - on every (re)connect, not just once at add-on startup - so a redeploy that lost
+    the workflow is healed by the next reconnect, and a changed option is applied by the restart HA does on saving one.
 
-    Fields left blank in this add-on's own config are omitted from the
-    body entirely, not sent as nulls - the Workflow Service only merges
-    in fields actually present, so an unconfigured field here just
-    leaves whatever it already has untouched. Best-effort like notify():
-    a failed push must never take down the subscriber thread.
+    Fields left blank in this add-on's own config are omitted from the body, not sent as nulls - the Workflow Service only
+    changes the settings present. Best-effort like notify(): a failed push must never take down the subscriber thread.
     """
-    body = {}
+    body = {"symbol": SYMBOL, "environment": ENVIRONMENT}
     if PRICE_MOVE_THRESHOLD_PERCENT:
         try:
             body["priceMoveThresholdPercent"] = float(PRICE_MOVE_THRESHOLD_PERCENT)
@@ -659,16 +658,13 @@ def _push_agent_config():
             body["volatilityThresholdPercent"] = float(VOLATILITY_THRESHOLD_PERCENT)
         except ValueError:
             log.warning("volatility_threshold_percent is not a number: %r", VOLATILITY_THRESHOLD_PERCENT)
-    if not body:
-        return
 
-    payload = json.dumps({"name": "TradeAnalysis", "tradeAnalysis": body}).encode()
-    req = urllib.request.Request(CONFIG_URL, data=payload, method="POST",
+    req = urllib.request.Request(WORKFLOW_URL, data=json.dumps(body).encode(), method="POST",
                                   headers={"Content-Type": "application/json"})
     try:
         urllib.request.urlopen(req, timeout=10).close()
     except Exception as e:
-        log.warning("push agent config failed: %s", e)
+        log.warning("push workflow settings failed: %s", e)
 
 
 def _connect_once():
