@@ -100,6 +100,7 @@ WORKFLOW_URL = f"https://{XWEB_HOST}/trade-analysis/MaintainWorkflow"
 ANALYZE_URL = f"https://{XWEB_HOST}/trade-analysis/Analyze"
 RESULTS_URL = f"https://{XWEB_HOST}/trade-analysis/GetResults"
 RESULT_URL = f"https://{XWEB_HOST}/trade-analysis/GetResult"
+WORKFLOWS_URL = f"https://{XWEB_HOST}/trade-analysis/GetWorkflows?env={ENVIRONMENT}"
 
 TOPIC = "tradeanalysis.tradeanalysisresultrow"
 # The Workflow Service's own auth-status topic - the literal name below
@@ -755,6 +756,23 @@ def trigger_real_run():
         return False, f"Could not reach the Workflow Service: {e}"
 
 
+_workflow = None  # the symbol's workflow as the Workflow Service last gave it: market hours, last check, interval
+
+
+def workflow():
+    return _workflow
+
+
+def _refresh_workflow():
+    global _workflow
+    try:
+        with _open(WORKFLOWS_URL, timeout=10) as resp:
+            found = json.loads(resp.read().decode())
+        _workflow = next((_pascal(w) for w in found if w.get("symbol", "").upper() == SYMBOL.upper()), None)
+    except Exception as e:
+        log.warning("reading the workflow failed: %s", e)
+
+
 def _ensure_workflow():
     """Makes sure the Workflow Service watches this panel's symbol (POST /trade-analysis/MaintainWorkflow, which creates the
     workflow of the symbol and environment when there is none, so its loop starts). The settings of that workflow, the
@@ -768,6 +786,7 @@ def _ensure_workflow():
         _open(req, timeout=10).close()
     except Exception as e:
         log.warning("making sure of the workflow failed: %s", e)
+    _refresh_workflow()
 
 
 def _connect_once():
@@ -883,9 +902,10 @@ def _watchdog_check():
         # signs out if it is the sign-in.
         try:
             _fetch_rows(limit=1)
-        except (urllib.error.URLError, ValueError):
+        except Exception:
             pass
         return
+    _refresh_workflow()
     if not _history_loaded:
         _sync_history()  # the connect-time load failed (xWeb up, results endpoint not yet)
         return

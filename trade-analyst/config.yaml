@@ -1,5 +1,5 @@
 name: "EasyPz Trade Analyst"
-version: "2.0.2"
+version: "2.0.3"
 slug: "trade-analyst"
 description: "A live dashboard client for an operator-configured analysis service."
 url: "https://github.com/EasyPz309040/ha-addons/tree/main/trade-analyst"

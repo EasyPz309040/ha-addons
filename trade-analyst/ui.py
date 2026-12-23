@@ -539,43 +539,32 @@ function drawSparkline(canvasId, points, threshold) {
 """
 
 
-def _next_check_text(entries):
-    """What the loop is expected to do next, and how confidently we know it.
-
-    The Workflow Service's loop has two modes: a flat poll interval
-    normally, or - when the market's closed - sleeping until an exact
-    reopen time it tells us via NextRetryAfter. We only ever get the
-    *interval itself* (not exposed in the payload) by observing the gap
-    between two consecutive non-closed ticks, so that case is explicitly
-    labelled "estimated"; the market-closed case is exact, straight from
-    the Workflow Service.
-    """
-    if not entries:
-        return ""
-    latest = entries[-1]
+def _next_check_text(workflow):
+    """When the next check is, or why there is none, from the symbol's workflow in the Workflow Service."""
+    if not workflow:
+        return "Next check: unknown yet"
     now = datetime.now(timezone.utc)
+    if not workflow.get("Enabled"):
+        return "Checks are switched off for this symbol"
+    if workflow.get("LastStatus") == "SaxoAuthRequired":
+        return "Checks paused: Saxo login required"
 
-    if latest.get("Status") == "MarketClosed":
-        reopen = _parse_dotnet_dt(latest.get("NextRetryAfter"))
-        if reopen:
-            remaining = (reopen - now).total_seconds()
-            if remaining <= 0:
-                return "Market closed — reopening any moment"
-            return f"Market closed — reopens in {_format_span(remaining)}"
-        return "Market closed"
+    if workflow.get("MarketOpen") is False:
+        reopen = _parse_dotnet_dt(workflow.get("NextOpenAt"))
+        if not reopen:
+            return "Market closed"
+        remaining = (reopen - now).total_seconds()
+        if remaining <= 0:
+            return "Market closed, reopening any moment"
+        at = reopen.astimezone().strftime("%H:%M" if remaining < 86400 else "%a %d %b %H:%M")
+        return f"Market closed, reopens {at} (in {_format_span(remaining)})"
 
-    if len(entries) >= 2:
-        last_run = _parse_dotnet_dt(latest.get("RunAt"))
-        prev_run = _parse_dotnet_dt(entries[-2].get("RunAt"))
-        if last_run and prev_run and entries[-2].get("Status") != "MarketClosed":
-            interval = (last_run - prev_run).total_seconds()
-            if interval > 0:
-                remaining = interval - (now - last_run).total_seconds()
-                if remaining <= 0:
-                    return "Next check: any moment (estimated)"
-                return f"Next check: ~{_format_span(remaining)} (estimated)"
+    last, minutes = _parse_dotnet_dt(workflow.get("LastCheckedAt")), workflow.get("LoopIntervalMinutes")
+    if not last or not minutes:
+        return "Next check: unknown yet"
+    remaining = minutes * 60 - (now - last).total_seconds()
+    return f"Next check: in {_format_span(remaining)}" if remaining > 0 else "Next check: any moment"
 
-    return "Next check: unknown yet"
 
 PAGE = """<!doctype html>
 <html><head><meta charset="utf-8"><meta name="viewport"
@@ -1004,7 +993,7 @@ def render_page(notice=None, good=True, before=None):
     conn_pill_cls, conn_pill_text = CONNECTION_PILLS.get(
         trade_analyst.connection_status(), ("pill-unknown", "Workflow Service: unknown"))
     last_update_text = "Last update: " + _relative_time(entries[-1].get("receivedAt") if entries else None)
-    next_check_text = _next_check_text(entries)
+    next_check_text = _next_check_text(trade_analyst.workflow())
 
     shown = entries[-30:]
     if before is not None:
