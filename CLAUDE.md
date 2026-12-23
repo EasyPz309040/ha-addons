@@ -9,7 +9,7 @@ This is the public repository for Home Assistant add-on shells. It packages two 
 - Keep this file concise and durable. Put operational procedures in [README.md](README.md) or the relevant add-on documentation, and remove historical incident narratives.
 - In agent/auto mode, do not silently choose among materially different approaches. Use the prompt and relevant repository guidance to frame options, recommend one, and ask a focused confirmation question when behavior, security, data, or ownership would change. Routine settled details need no confirmation.
 - When work crosses ownership boundaries, coordinate with the private playbook owner, cluster deployment owner, and backend service owner. Consult their current guidance in the local multi-repository workspace; do not expose private repository names or paths here.
-- Keep [README.md](README.md) and [ha-addons-solution.html](ha-addons-solution.html) synchronized when changes affect add-on architecture, data flow, release, or deployment; update both in the same change.
+- Keep [README.md](README.md) and its diagram, `public/docs/ha-addons.html` in the private webApp repository, synchronized when changes affect add-on architecture, data flow, release, or deployment; update both together, the diagram as a commit in webApp.
 - This repository is public. Never commit private or security-compromising information: non-public IP addresses, personal or private domain names, private repository names or URLs, fleet/device topology, usernames or contact details, credentials, tokens, private keys, or environment-specific operational values. Do not expose them in source, defaults, docs, logs, diagrams, metadata, generated artifacts, or examples. Use neutral placeholders and require each installer to configure their own private endpoints and settings. Treat anything already published in Git history as exposed; rotate or replace sensitive credentials and endpoints as appropriate.
 - Conserve GitHub Actions minutes to avoid exceeding the monthly allowance: prefer focused local checks, avoid unnecessary workflow runs or reruns, and use CI when required or explicitly requested.
 
@@ -20,7 +20,6 @@ ha-addons/
   cluster-control/       public shell for operator-configured private playbooks
   market-agent/          thin configured SignalR/HTTP backend client
   README.md              installation and repository overview
-  ha-addons-solution.html architecture and data-flow overview
 ```
 
 ## Guardrails

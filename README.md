@@ -21,4 +21,4 @@ For Cluster Control, store SSH keys on the Home Assistant host under its `/share
 
 Each add-on has an independent `slug` and version in its `config.yaml`. Keep slugs stable; bump the version when releasing a change. Base images must use the Supervisor-provided `BUILD_FROM` so the add-on can target its supported architectures.
 
-See [ha-addons-solution.html](ha-addons-solution.html) for the sanitized component overview. It describes software responsibilities only and intentionally omits deployment endpoints and private infrastructure.
+The component overview diagram is kept with the other solutions' diagrams, in the private webApp repository.
