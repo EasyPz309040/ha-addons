@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Web UI for the Market Agent add-on, served through HA ingress.
+"""Web UI for the Trade Analyst add-on, served through HA ingress.
 
 Ingress means Home Assistant proxies this panel behind its own auth, so no
 port is exposed on the LAN. The add-on itself signs in to the Workflow
@@ -8,7 +8,7 @@ All paths must be relative - HA serves the panel under a generated prefix
 that changes.
 
 The actual work (the persistent Workflow Service subscription, history,
-notifications) lives in market_agent.py - this module is just the page.
+notifications) lives in trade_analyst.py - this module is just the page.
 """
 import html
 import json
@@ -18,7 +18,7 @@ from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-import market_agent
+import trade_analyst
 
 PORT = int(os.environ.get("INGRESS_PORT", "8099"))
 
@@ -60,7 +60,7 @@ def _auth_pill(entries):
     defensive-fields-may-be-absent pattern as PublicLoginUrl and the
     trigger threshold fields.
     """
-    status = market_agent.auth_status()
+    status = trade_analyst.auth_status()
     if status is not None:
         return ("pill-ok", "Auth: connected") if status.get("Authenticated") \
             else ("pill-warn", "Auth: login required")
@@ -300,10 +300,8 @@ def _render_measure_cards(entry, history):
 
 def _render_trigger_detail(entry, history):
     """Price move and Volatility are both baseline-relative again (the
-    persisted-baseline mechanism came back 2026-08-28, on the same
-    market-agent-config.json this add-on already pushes thresholds/prompt
-    into - not the old per-symbol state file that never survived a
-    restart). Each measure card's headline number is already the field
+    baseline and the thresholds are kept on the symbol's workflow in the
+    Workflow Service). Each measure card's headline number is already the field
     actually compared to its threshold (PriceMovePercent, VolatilityMovePercent);
     this section adds the baseline/current pair behind that number, plus
     the window-internal candle data for reference. Volume is reported but
@@ -584,7 +582,7 @@ def _next_check_text(entries):
 
 PAGE = """<!doctype html>
 <html><head><meta charset="utf-8"><meta name="viewport"
-content="width=device-width,initial-scale=1"><title>Market Agent</title>
+content="width=device-width,initial-scale=1"><title>Trade Analyst</title>
 <style>
 {font_face}
 :root {{ color-scheme: light dark; }}
@@ -648,7 +646,7 @@ tr.new-baseline {{ background: rgba(3,155,229,.07); }}
 .row-link:hover, .row-link:focus-visible {{ background: rgba(3,155,229,.2); }}
 .row-link::after {{ content: "\\2192"; opacity: .55; font-size: .85em; }}
 </style></head><body>
-<h1>Market Agent</h1>
+<h1>Trade Analyst</h1>
 <div class="meta">
 <span>{symbol}</span>
 <span class="pill {conn_pill_cls}">{conn_pill_text}</span>
@@ -691,7 +689,7 @@ drawMarketChart('chart', {candles_json});
 
 TICK_PAGE = """<!doctype html>
 <html><head><meta charset="utf-8"><meta name="viewport"
-content="width=device-width,initial-scale=1"><title>Market Agent - Workflow detail</title>
+content="width=device-width,initial-scale=1"><title>Trade Analyst - Workflow detail</title>
 <style>
 {font_face}
 :root {{ color-scheme: light dark; }}
@@ -728,7 +726,7 @@ h3 {{ font-size: .85rem; margin: 16px 0 6px; opacity: .85; }}
 pre {{ white-space: pre-wrap; word-break: break-word; font-size: .8rem;
   background: rgba(127,127,127,.1); padding: 10px 12px; border-radius: 8px; }}
 </style></head><body>
-<a class="back" href="./">&larr; back to Market Agent</a>
+<a class="back" href="./">&larr; back to Trade Analyst</a>
 <h1>Workflow detail — {ts}</h1>
 {chart_block}
 <table>
@@ -856,7 +854,7 @@ def _history_rows(entries):
         status = e.get("Status")
         metrics = e.get("Metrics") or {}
         triggered = bool(metrics.get("Triggered"))
-        reasons = market_agent.describe_reasons(
+        reasons = trade_analyst.describe_reasons(
             metrics.get("Reasons"), metrics.get("CurrentPrice"), metrics.get("BaselinePrice"))
         received_at = e.get("receivedAt", 0)
         ts = time.strftime("%Y-%m-%d %H:%M", time.localtime(received_at))
@@ -895,7 +893,7 @@ SIGN_IN_PAGE = """<!doctype html>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Market Agent</title>
+<title>Trade Analyst</title>
 <style>
 {font_face}
 :root {{ color-scheme: light dark; }}
@@ -915,7 +913,7 @@ h1 {{ font-family: 'osifont', system-ui, -apple-system, "Segoe UI", sans-serif; 
 .error {{ color: #e53935; }}
 </style>
 </head>
-<body><main><h1>Market Agent</h1>{content}</main></body>
+<body><main><h1>Trade Analyst</h1>{content}</main></body>
 </html>"""
 
 # The page must not reload while the code is on it, or a selection is lost: it asks in the background and only reloads once the
@@ -940,9 +938,9 @@ setInterval(async () => {
 
 
 def render_sign_in_page():
-    state = market_agent.sign_in_state() or {}
+    state = trade_analyst.sign_in_state() or {}
     code = state.get("user_code")
-    if not market_agent.XWEB_HOST:
+    if not trade_analyst.XWEB_HOST:
         content = "<p>Set <b>workflow_service_host</b> in this add-on's configuration, then restart it.</p>"
     elif code:
         content = (
@@ -968,28 +966,28 @@ def render_page(notice=None, good=True, before=None):
     # MarketWorkflowResult/TriggerMetrics exactly, since JsonConvert has no
     # naming overrides for them. This is NOT the same casing the HTTP
     # endpoint uses (camelCase, a different serializer) - don't mix them up.
-    entries = market_agent.history(limit=30)
+    entries = trade_analyst.history(limit=30)
     banner = ""
     if notice:
         cls = "banner " + ("notice-ok" if good else "notice-bad")
         banner = f"<div class='{cls}'>{html.escape(notice)}</div>"
     elif not entries:
-        banner = "<div class='banner'>No checks received yet - waiting on market agent workflow service's first broadcast.</div>"
+        banner = "<div class='banner'>No checks received yet - waiting on trade analyst workflow service's first broadcast.</div>"
 
     latest_status = entries[-1].get("Status") if entries else None
     auth_pill_cls, auth_pill_text = _auth_pill(entries)
 
     conn_pill_cls, conn_pill_text = CONNECTION_PILLS.get(
-        market_agent.connection_status(), ("pill-unknown", "Workflow Service: unknown"))
+        trade_analyst.connection_status(), ("pill-unknown", "Workflow Service: unknown"))
     last_update_text = "Last update: " + _relative_time(entries[-1].get("receivedAt") if entries else None)
     next_check_text = _next_check_text(entries)
 
     shown = entries[-30:]
     if before is not None:
-        page = market_agent.page_before(before)
+        page = trade_analyst.page_before(before)
         shown = page["entries"] if page else []
         older_from = (shown[0].get("RowId")
-                      if shown and page["count"] >= market_agent.PAGE_SIZE else None)
+                      if shown and page["count"] >= trade_analyst.PAGE_SIZE else None)
         newer_html = "<a href='./'>&larr; Newest checks</a>"
         if page is None:
             newer_html += " &middot; <span class='note'>Older checks are unavailable right now.</span>"
@@ -1003,10 +1001,10 @@ def render_page(notice=None, good=True, before=None):
     latest_entry = entries[-1] if entries else {}
     # History is summary rows only; the chart needs the newest check's
     # candles, fetched once by id (cached) and falling back to no chart.
-    chart_entry = (market_agent.full_entry(latest_entry["RowId"])
+    chart_entry = (trade_analyst.full_entry(latest_entry["RowId"])
                    if latest_entry.get("RowId") else None) or latest_entry
     candles, candles_json = _candles_payload(chart_entry)
-    chart_caption = _chart_caption(chart_entry, market_agent.SYMBOL)
+    chart_caption = _chart_caption(chart_entry, trade_analyst.SYMBOL)
 
     if entries:
         last_check_when = time.strftime("%H:%M", time.localtime(latest_entry.get("receivedAt", 0)))
@@ -1020,9 +1018,9 @@ def render_page(notice=None, good=True, before=None):
     ai_result_block = _render_ai_result_block(latest_analysis)
 
     return PAGE.format(
-        symbol=html.escape(market_agent.SYMBOL), banner=banner,
+        symbol=html.escape(trade_analyst.SYMBOL), banner=banner,
         auth_pill_cls=auth_pill_cls, auth_pill_text=html.escape(auth_pill_text),
-        auth_login_url=html.escape(market_agent.login_url()),
+        auth_login_url=html.escape(trade_analyst.login_url()),
         conn_pill_cls=conn_pill_cls, conn_pill_text=html.escape(conn_pill_text),
         last_update_text=html.escape(last_update_text),
         next_check_text=html.escape(next_check_text),
@@ -1052,8 +1050,8 @@ def render_tick_page(row_id):
     be older than anything in memory, so the history used for sparklines
     and "last trigger" is simply whatever is in memory up to that check.
     """
-    full_history = market_agent.history(limit=200)
-    entry = market_agent.full_entry(row_id) if row_id else None
+    full_history = trade_analyst.history(limit=200)
+    entry = trade_analyst.full_entry(row_id) if row_id else None
     ts = entry.get("receivedAt", 0) if entry else 0
     if entry is None:
         return TICK_PAGE.format(
@@ -1064,7 +1062,7 @@ def render_tick_page(row_id):
     status = entry.get("Status")
     metrics = entry.get("Metrics") or {}
     triggered = bool(metrics.get("Triggered"))
-    reasons = market_agent.describe_reasons(
+    reasons = trade_analyst.describe_reasons(
         metrics.get("Reasons"), metrics.get("CurrentPrice"), metrics.get("BaselinePrice")) or "—"
 
     last_triggered = _last_triggered_before(full_history, ts)
@@ -1101,7 +1099,7 @@ def render_tick_page(row_id):
     else:
         signal_block = ""
 
-    chart_block = _render_chart_block(entry, _chart_caption(entry, market_agent.SYMBOL))
+    chart_block = _render_chart_block(entry, _chart_caption(entry, trade_analyst.SYMBOL))
     history_up_to_entry = [e for e in full_history if e.get("receivedAt", 0) <= ts]
     trigger_detail = _render_trigger_detail(entry, history_up_to_entry)
 
@@ -1174,7 +1172,7 @@ class Handler(BaseHTTPRequestHandler):
             # Immutable: the filename would change if the font ever did.
             return self._send(data, ctype="font/woff",
                                headers={"Cache-Control": "public, max-age=31536000, immutable"})
-        if not market_agent.signed_in():
+        if not trade_analyst.signed_in():
             return self._send(render_sign_in_page())
         if self._path().endswith("/tick"):
             try:
@@ -1189,15 +1187,15 @@ class Handler(BaseHTTPRequestHandler):
         return self._send(render_page(before=before))
 
     def do_POST(self):
-        if not market_agent.signed_in():
+        if not trade_analyst.signed_in():
             if self._path().endswith("/sign-in"):
-                market_agent.start_sign_in()
+                trade_analyst.start_sign_in()
             # Back to the page by GET, so that a reload does not ask for another code.
             return self._send("", status=303, headers={"Location": "./"})
-        ok, msg = market_agent.trigger_real_run()
+        ok, msg = trade_analyst.trigger_real_run()
         return self._send(render_page(notice=msg, good=ok))
 
 
 if __name__ == "__main__":
-    market_agent.start_background_thread()
+    trade_analyst.start_background_thread()
     ThreadingHTTPServer(("0.0.0.0", PORT), Handler).serve_forever()

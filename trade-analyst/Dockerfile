@@ -1,5 +1,5 @@
-# Home Assistant add-on: EasyPz Market Agent. Live view of the Workflow
-# Service's Market Agent loop via a persistent SignalR subscription.
+# Home Assistant add-on: EasyPz Trade Analyst. Live view of the Workflow
+# Service's Trade Analyst loop via a persistent SignalR subscription.
 #
 # BUILD_FROM is supplied by the Supervisor with the correct architecture base
 # image. Hardcoding a base breaks the build on any other arch.
@@ -26,7 +26,7 @@ ARG BUILD_VERSION
 # connected) - verified directly, not assumed.
 #
 # pydantic: validates every streamHub payload against models.py's schema
-# (mirrored from xWeb's Model.Core) before market_agent.py trusts a single
+# (mirrored from xWeb's Model.Core) before trade_analyst.py trusts a single
 # field off it. Pinned for the same reason as signalrcore above.
 RUN apk add --no-cache python3 py3-pip && \
     pip install --no-cache-dir --break-system-packages signalrcore==1.0.2 pydantic==2.13.5
@@ -37,7 +37,7 @@ LABEL io.hass.version="${BUILD_VERSION}" \
 
 COPY run.sh /run.sh
 COPY ui.py /usr/bin/ui.py
-COPY market_agent.py /usr/bin/market_agent.py
+COPY trade_analyst.py /usr/bin/trade_analyst.py
 COPY models.py /usr/bin/models.py
 COPY osifont-lgpl3fe.woff /usr/bin/osifont-lgpl3fe.woff
 RUN chmod a+x /run.sh /usr/bin/ui.py

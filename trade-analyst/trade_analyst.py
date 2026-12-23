@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Background subscriber + notifier for the Market Agent panel.
+"""Background subscriber + notifier for the Trade Analyst panel.
 
 Connects once to the Workflow Service's SignalR hub (/streamHub) and stays
 connected, subscribed to topic "tradeanalysis.tradeanalysisresultrow" - each broadcast is
@@ -17,7 +17,7 @@ unreachable at add-on boot) or if the transport eventually closes for
 good despite that setting.
 
 Only the notification dedupe state is persisted locally, under
-/share/market-agent/ - deliberately not /share/ansible/, which is
+/share/trade-analyst/ - deliberately not /share/ansible/, which is
 namespaced for Ansible-specific state and has nothing to do with this
 feature; it just happens to share ui.py's container.
 
@@ -47,7 +47,7 @@ from signalrcore.hub_connection_builder import HubConnectionBuilder
 
 from models import TradeAnalysisResultRow, SaxoAuthStatus
 
-log = logging.getLogger("market_agent")
+log = logging.getLogger("trade_analyst")
 
 # .strip() or default, not just .get()'s default - os.environ.get() only
 # falls back when the var is absent, not when it's present-but-blank. A
@@ -59,7 +59,7 @@ log = logging.getLogger("market_agent")
 # No default: the host is private to each installation, and without one the
 # panel asks for it and nothing connects.
 XWEB_HOST = os.environ.get("XWEB_HOST", "").strip()
-SYMBOL = os.environ.get("MARKET_AGENT_SYMBOL", "").strip() or "XAGUSD"
+SYMBOL = os.environ.get("SYMBOL", "").strip() or "XAGUSD"
 # The Saxo environment of the workflow this panel watches; every request names it. Sim unless set to Live.
 ENVIRONMENT = "Live" if os.environ.get("SAXO_ENVIRONMENT", "").strip().lower() == "live" else "Sim"
 NOTIFY_SERVICE = os.environ.get("NOTIFY_SERVICE", "").strip()
@@ -96,14 +96,6 @@ def in_silence_window(now=None):
         return SILENCE_START <= minute < SILENCE_END
     return minute >= SILENCE_START or minute < SILENCE_END
 
-# Trigger thresholds, pushed to the Workflow Service's stored config (tbl_Configs)
-# rather than passed per-request - it's the
-# autonomous background loop that needs these, and that loop is entirely
-# inside the Workflow Service, never driven by a request from here. Each
-# is blank by default (don't override whatever the Workflow Service
-# already has configured).
-PRICE_MOVE_THRESHOLD_PERCENT = os.environ.get("PRICE_MOVE_THRESHOLD_PERCENT", "").strip()
-VOLATILITY_THRESHOLD_PERCENT = os.environ.get("VOLATILITY_THRESHOLD_PERCENT", "").strip()
 WORKFLOW_URL = f"https://{XWEB_HOST}/trade-analysis/MaintainWorkflow"
 ANALYZE_URL = f"https://{XWEB_HOST}/trade-analysis/Analyze"
 RESULTS_URL = f"https://{XWEB_HOST}/trade-analysis/GetResults"
@@ -119,8 +111,9 @@ TOPIC = "tradeanalysis.tradeanalysisresultrow"
 # (login, a real refresh, or once at its own startup) - not tied to
 # tradeanalysis.tradeanalysisresultrow's 5-minute poll cadence at all, which is what makes
 # the auth pill react immediately to a login instead of waiting for the
-# next preview tick.
-AUTH_TOPIC = "saxoapi.saxoauthstatus"
+# next preview tick. The topic without an environment is about the
+# Workflow Service's default one, so the name always carries this panel's.
+AUTH_TOPIC = f"saxoapi.saxoauthstatus.{ENVIRONMENT.lower()}"
 HUB_URL = f"https://{XWEB_HOST}/streamHub"
 # Fallback chain, used only until the Workflow Service's own broadcast
 # carries a PublicLoginUrl (see _public_login_url below - that's the
@@ -133,7 +126,7 @@ HUB_URL = f"https://{XWEB_HOST}/streamHub"
 # - that value lives in their Supervisor's stored config, never in git,
 # so it never puts a domain in the repo either way.
 _AUTH_LOGIN_URL_OVERRIDE = os.environ.get("AUTH_LOGIN_URL", "").strip()
-_AUTH_LOGIN_URL_FALLBACK = _AUTH_LOGIN_URL_OVERRIDE or f"https://{XWEB_HOST}/saxo/login"
+_AUTH_LOGIN_URL_FALLBACK = f"{_AUTH_LOGIN_URL_OVERRIDE or f'https://{XWEB_HOST}/saxo/login'}?env={ENVIRONMENT}"
 
 _public_login_url = None  # latest PublicLoginUrl seen on a broadcast, if any
 _public_login_url_lock = threading.Lock()
@@ -209,7 +202,7 @@ def sign_out():
     _signed_in.clear()
     _token = None
     TOKENFILE.unlink(missing_ok=True)
-    notify("Market Agent", "Signed out. Open the panel to sign in again.")
+    notify("Trade Analyst", "Signed out. Open the panel to sign in again.")
     _drop_connection()
 
 
@@ -244,7 +237,7 @@ def start_sign_in():
                         if "device_flow_disabled" in reason else
                         "The sign-in could not start. Check that the Workflow Service is running and try again."}
         return
-    threading.Thread(target=_wait_for_approval, args=(started,), name="market-agent-sign-in", daemon=True).start()
+    threading.Thread(target=_wait_for_approval, args=(started,), name="trade-analyst-sign-in", daemon=True).start()
 
 
 def _wait_for_approval(started):
@@ -289,7 +282,7 @@ def _wait_for_approval(started):
             _sign_in = result
 
 
-SHARE = Path("/share/market-agent")
+SHARE = Path("/share/trade-analyst")
 STATEFILE = SHARE / ".notify-state.json"
 # The in-memory view of the Workflow Service's stored results is a panel
 # convenience, not an audit trail - the database is the record. It holds
@@ -458,9 +451,9 @@ def _handle_auth_signal(required):
     with _state_lock:
         state = _read_state()
         if required and not state.get("last_auth_required"):
-            notify("Market Agent", f"Login required: {login_url()}", url=login_url())
+            notify("Trade Analyst", f"Login required: {login_url()}", url=login_url())
         elif state.get("last_auth_required") and not required:
-            notify("Market Agent", "Re-authenticated - Market Agent back online.")
+            notify("Trade Analyst", "Re-authenticated - Trade Analyst back online.")
             # SaxoAuthRequired ticks never touch last_triggered (see
             # _on_result_row), so it's frozen at whatever it was right
             # before the outage started - if that was already True, the
@@ -587,7 +580,7 @@ def _on_result_row(raw, notify_events=True):
                     reasons = describe_reasons(metrics.reasons if metrics else None,
                                                 metrics.current_price if metrics else None,
                                                 metrics.baseline_price if metrics else None)
-                    notify("Market Agent",
+                    notify("Trade Analyst",
                            f"{SYMBOL} threshold met" + (f" ({reasons})" if reasons else ""))
                 state["last_triggered"] = triggered
             _write_state(state)
@@ -675,7 +668,7 @@ def _sync_history():
             rows = (_fetch_rows(status="Checked", limit=MAX_ENTRIES)
                     + _fetch_rows(status="Analysed", limit=MAX_ANALYSIS_ENTRIES))
         except Exception as e:
-            log.warning("market agent history sync failed: %s", e)
+            log.warning("trade analyst history sync failed: %s", e)
             return 0
         rows.sort(key=lambda r: r.get("id", 0))
         fresh = _cursor is None
@@ -748,40 +741,26 @@ def trigger_real_run():
         if not signed_in():
             return False, "Signed out. Sign in again."
         if e.code == 401:
-            notify("Market Agent", f"Login required: {login_url()}", url=login_url())
+            notify("Trade Analyst", f"Login required: {login_url()}", url=login_url())
             return False, f"Authentication required. Log in: {login_url()}"
         return False, f"Workflow Service returned {e.code}: {body}"
     except Exception as e:
         return False, f"Could not reach the Workflow Service: {e}"
 
 
-def _push_agent_config():
-    """Makes sure the Workflow Service watches this panel's symbol, and pushes the configured thresholds to that workflow
-    (POST /trade-analysis/MaintainWorkflow, which creates the workflow of the symbol and environment when there is none, so
-    its loop starts). Called from _on_open - on every (re)connect, not just once at add-on startup - so a redeploy that lost
-    the workflow is healed by the next reconnect, and a changed option is applied by the restart HA does on saving one.
-
-    Fields left blank in this add-on's own config are omitted from the body, not sent as nulls - the Workflow Service only
-    changes the settings present. Best-effort like notify(): a failed push must never take down the subscriber thread.
+def _ensure_workflow():
+    """Makes sure the Workflow Service watches this panel's symbol (POST /trade-analysis/MaintainWorkflow, which creates the
+    workflow of the symbol and environment when there is none, so its loop starts). The settings of that workflow, the
+    thresholds included, are the Workflow Service's own and are left alone. Called on every (re)connect, so a redeploy that
+    lost the workflow is healed by the next one. Best-effort: a failure must never take down the subscriber thread.
     """
     body = {"symbol": SYMBOL, "environment": ENVIRONMENT}
-    if PRICE_MOVE_THRESHOLD_PERCENT:
-        try:
-            body["priceMoveThresholdPercent"] = float(PRICE_MOVE_THRESHOLD_PERCENT)
-        except ValueError:
-            log.warning("price_move_threshold_percent is not a number: %r", PRICE_MOVE_THRESHOLD_PERCENT)
-    if VOLATILITY_THRESHOLD_PERCENT:
-        try:
-            body["volatilityThresholdPercent"] = float(VOLATILITY_THRESHOLD_PERCENT)
-        except ValueError:
-            log.warning("volatility_threshold_percent is not a number: %r", VOLATILITY_THRESHOLD_PERCENT)
-
     req = urllib.request.Request(WORKFLOW_URL, data=json.dumps(body).encode(), method="POST",
                                   headers={"Content-Type": "application/json"})
     try:
         _open(req, timeout=10).close()
     except Exception as e:
-        log.warning("push workflow settings failed: %s", e)
+        log.warning("making sure of the workflow failed: %s", e)
 
 
 def _connect_once():
@@ -822,12 +801,7 @@ def _connect_once():
         # pill show a value immediately on connect rather than waiting on
         # the next login/refresh event.
         hub.send("RequestLatest", [AUTH_TOPIC])
-        # Self-healing config push - see _push_agent_config's own docstring
-        # for why this belongs on every (re)connect, not just once at
-        # startup. A plain HTTP call, not a hub method - has nothing to do
-        # with SignalR itself, it's just piggybacking on "a connection was
-        # just (re)established" as the trigger.
-        _push_agent_config()
+        _ensure_workflow()
 
     def _on_close():
         _set_connection_state("disconnected")
@@ -861,7 +835,7 @@ def _run_forever():
             _connect_once()
             backoff = 5  # a connection that made it up at all resets backoff
         except Exception as e:
-            log.warning("market agent hub connection failed: %s", e)
+            log.warning("trade analyst hub connection failed: %s", e)
         time.sleep(backoff)
         backoff = min(backoff * 2, 300)
 
@@ -910,7 +884,7 @@ def _watchdog_check():
         return
     if _sync_history() == 0:
         return
-    log.warning("market agent got new rows over REST that the hub never delivered - forcing reconnect")
+    log.warning("trade analyst got new rows over REST that the hub never delivered - forcing reconnect")
     _drop_connection()
 
 
@@ -947,6 +921,6 @@ def start_background_thread():
         log.warning("workflow_service_host is not set in the add-on's options")
         return
     _load_token()
-    t = threading.Thread(target=_run_forever, name="market-agent-hub", daemon=True)
+    t = threading.Thread(target=_run_forever, name="trade-analyst-hub", daemon=True)
     t.start()
-    threading.Thread(target=_watchdog_loop, name="market-agent-watchdog", daemon=True).start()
+    threading.Thread(target=_watchdog_loop, name="trade-analyst-watchdog", daemon=True).start()

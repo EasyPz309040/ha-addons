@@ -1,7 +1,7 @@
 """The authoritative shape of data crossing the streamHub boundary from
 xWeb's Model.Core. Cross-checked against xWeb's own OpenAPI doc
 (generated from a dev run of Services.API after xWeb retyped
-the market agent routes from bare IResult to
+the trade analyst routes from bare IResult to
 Results<Ok<MarketWorkflowResult>, ProblemHttpResult> and added
 GET /saxo/AuthStatus - both were IResult-typed or missing entirely
 before, which is why every field here used to be hand-transcribed from

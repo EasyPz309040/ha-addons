@@ -7,15 +7,15 @@ This public repository provides two independently configured Home Assistant add-
 | Add-on | Purpose |
 |---|---|
 | [Cluster Control](cluster-control/) | Runs playbooks from a repository configured by the operator. |
-| [Market Agent](market-agent/) | Displays live data from a backend service configured by the operator. |
+| [Trade Analyst](trade-analyst/) | Displays live data from a backend service configured by the operator. |
 
-See each add-on's [Cluster Control documentation](cluster-control/DOCS.md) and [Market Agent documentation](market-agent/DOCS.md) for setup and options.
+See each add-on's [Cluster Control documentation](cluster-control/DOCS.md) and [Trade Analyst documentation](trade-analyst/DOCS.md) for setup and options.
 
 ## Public repository boundary
 
 This repository contains portable add-on software only. It must not contain private IP addresses, personal or private domain names, private repository locations, fleet or device topology, personal contact details, credentials, or other environment-specific operational values. Private endpoints and repositories must be entered by each installer in their own Home Assistant configuration; no real environment values belong in source, examples, diagrams, or defaults.
 
-For Cluster Control, store SSH keys on the Home Assistant host under its `/share` storage and configure only the private repository URL in the local add-on options. For Market Agent, set the backend address and any private market or notification settings in local add-on options. These values must not be committed here.
+For Cluster Control, store SSH keys on the Home Assistant host under its `/share` storage and configure only the private repository URL in the local add-on options. For Trade Analyst, set the backend address and any private market or notification settings in local add-on options. These values must not be committed here.
 
 ## Releases and architecture
 
