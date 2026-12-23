@@ -685,7 +685,7 @@ def _on_auth_status_data(result):
     hand-maintained (not derived from an OpenAPI schema - xWeb has no
     REST endpoint for this class, see that model's own docstring).
     """
-    entry = dict(result)
+    entry = _pascal(result)
     entry["receivedAt"] = time.time()
     global _last_auth_status
     with _auth_status_lock:

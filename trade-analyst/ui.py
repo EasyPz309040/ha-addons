@@ -346,11 +346,7 @@ def _render_trigger_detail(entry, history):
     if len(candles) >= 2:
         first, last = candles[0], candles[-1]
 
-        def mid(c):
-            bid, ask = c.get("CloseBid"), c.get("CloseAsk")
-            return (bid + ask) / 2 if isinstance(bid, (int, float)) and isinstance(ask, (int, float)) else None
-
-        p0, p1 = mid(first), mid(last)
+        p0, p1 = first.get("Close"), last.get("Close")
         t0, t1 = _fmt_candle_time(first.get("Time")), _fmt_candle_time(last.get("Time"))
         diff = (p1 - p0) if (p0 is not None and p1 is not None) else None
         pct = (diff / p0 * 100) if (diff is not None and p0) else None
@@ -388,9 +384,8 @@ def _candles_payload(entry):
     """
     candles = entry.get("EvalCandles") or []
     candles_json = json.dumps([
-        {"CloseBid": k.get("CloseBid", 0), "CloseAsk": k.get("CloseAsk", 0),
-         "Time": _fmt_candle_time(k.get("Time"))}
-        for k in candles])
+        {"Close": k["Close"], "Time": _fmt_candle_time(k.get("Time"))}
+        for k in candles if k.get("Close") is not None])
     return candles, candles_json
 
 
@@ -442,7 +437,7 @@ function drawMarketChart(canvasId, candles) {
   ctx.scale(dpr, dpr);
   ctx.font = '11px system-ui, sans-serif';
 
-  const vals = candles.map(k => (k.CloseBid + k.CloseAsk) / 2);
+  const vals = candles.map(k => k.Close);
   const padL = 62, padR = 10, padT = 10, padB = 20;
   let dataMin = Math.min(...vals), dataMax = Math.max(...vals);
   if (dataMax === dataMin) { dataMax += 1; dataMin -= 1; }
@@ -961,11 +956,8 @@ def render_sign_in_page():
 
 
 def render_page(notice=None, good=True, before=None):
-    # PascalCase throughout below (Status, Metrics, Triggered, Reasons,
-    # EvalCandles, CloseBid/CloseAsk) - matches the C# property names on
-    # MarketWorkflowResult/TriggerMetrics exactly, since JsonConvert has no
-    # naming overrides for them. This is NOT the same casing the HTTP
-    # endpoint uses (camelCase, a different serializer) - don't mix them up.
+    # PascalCase throughout below: trade_analyst.py re-keys everything the
+    # Workflow Service sends (camelCase) on the way in, see _pascal there.
     entries = trade_analyst.history(limit=30)
     banner = ""
     if notice:
