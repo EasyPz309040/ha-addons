@@ -482,7 +482,9 @@ function drawMarketChart(canvasId, candles) {
   // the check that carried it - a handful of evenly-spaced labels across the
   // window, not just the two endpoints, so it reads as an actual scale.
   ctx.fillStyle = muted; ctx.globalAlpha = .7; ctx.textBaseline = 'alphabetic';
-  const xTickCount = Math.min(6, vals.length);
+  // As many as fit: a label from an earlier day carries its date and is much wider.
+  const labelW = ctx.measureText(candles[0].Time || '').width + 14;
+  const xTickCount = Math.max(2, Math.min(6, vals.length, Math.floor((cssW - padL - padR) / labelW)));
   const xTickIdx = [...new Set(Array.from({length: xTickCount},
     (_, i) => Math.round(i * (vals.length - 1) / (xTickCount - 1))))];
   xTickIdx.forEach(i => {
@@ -766,14 +768,35 @@ def _with_arrow(value):
     return f"{value} {arrow}" if arrow else value
 
 
+# Heading above text, so that long text wraps on a phone. Carried by the fragment, which two pages show.
+_ANALYSIS_STYLE = """<style>
+.analysis { margin: 0; font-size: .88rem; line-height: 1.45; }
+.analysis dt { margin-top: .8rem; font-size: .75rem; font-weight: 700; opacity: .65; }
+.analysis dd { margin: .1rem 0 0; overflow-wrap: anywhere; }
+</style>"""
+
+
 def _render_analysis_fields(signal):
-    """The agent's structured analysis as a small table, or the raw answer
+    """The agent's structured analysis as a list, or the raw answer
     text when the run has none (rows from before structured output, or a
     reply that did not match the schema)."""
     analysis = signal.get("Analysis")
     if not analysis:
         return f"<pre>{html.escape(str(signal.get('Answer') or ''))}</pre>"
+    entries = []
+    for en in analysis.get("Entries") or []:
+        bits = [str(en.get("Verdict") or "?")]
+        if en.get("Price") is not None:
+            bits.append(f"at {_fmt_price(en['Price'])}")
+        if en.get("CancelAt") is not None:
+            bits.append(f"cancelled {'above' if en.get('Side') == 'Short' else 'below'} {_fmt_price(en['CancelAt'])}")
+        bits.append(f"{en.get('Confidence') or '?'} confidence")
+        lines = [" \u00b7 ".join(bits), en.get("Trigger") or "", *(en.get("Logic") or [])]
+        entries.append((f"{en.get('Side') or '?'} entry", "\n".join(line for line in lines if line)))
     rows = [
+        ("Recommendation", analysis.get("Recommendation") or ""),
+        *entries,
+        ("Trend", analysis.get("TrendDetail") or ""),
         ("Bias", f"{_with_arrow(analysis.get('Bias'))} ({analysis.get('Confidence') or '?'} confidence)"),
         ("Why this confidence", analysis.get("ConfidenceReason") or ""),
         ("Daily market structure", _STRUCTURE_TEXT.get(analysis.get("Structure"), analysis.get("Structure") or "")),
@@ -806,23 +829,32 @@ def _render_analysis_fields(signal):
         if pt.get("Note"):
             line += f" - {pt['Note']}"
         rows.append(("Pattern", line))
-    body = "".join(f"<tr><th>{html.escape(k)}</th><td>{html.escape(str(v))}</td></tr>" for k, v in rows if v != "")
-    return f"<table>{body}</table>"
+    body = "".join(
+        f"<dt>{html.escape(k)}</dt><dd>{html.escape(str(v)).replace(chr(10), '<br>')}</dd>" for k, v in rows if v != "")
+    for f in analysis.get("Research") or []:
+        source = str(f.get("Source") or "")
+        link = (f" \u00b7 <a href='{html.escape(source, quote=True)}' target='_blank' rel='noopener noreferrer'>source</a>"
+                if source.startswith(("https://", "http://")) else "")
+        body += (f"<dt>Research</dt><dd><b>{html.escape(str(f.get('Subject') or ''))}</b> \u00b7 "
+                 f"{html.escape(str(f.get('AsOf') or ''))}{link}<br>{html.escape(str(f.get('Fact') or ''))}</dd>")
+    return f"{_ANALYSIS_STYLE}<dl class='analysis'>{body}</dl>"
 
 
-def _render_ai_result_block(entry):
-    """The most recent *billed* (Analysis) run's question/answer, shown
-    directly on the main page under the Run AI Trend Analysis button - not just
-    on that check's own Workflow detail page. `entry` is the latest
-    Analysis entry in history, or None if no billed run has happened yet
-    (routine Preview/TriggerNotMet/MarketClosed ticks never carry a
-    Signal, so scanning for one specifically is required - the overall
-    latest history entry is very rarely this one).
-    """
-    if entry is None:
-        return "<p class='note'>No AI analysis has run yet - it runs automatically when a " \
-               "check's threshold is met, or on demand with the button above.</p>"
+def _render_ai_result_block(analyses):
+    """The newest agent analysis of the panel's symbol and environment, and links to the earlier ones. They are the Workflow
+    Service's stored runs, the same ones its other clients show, however each was started."""
+    if not analyses:
+        return (f"<p class='note'>No AI analysis of {html.escape(trade_analyst.SYMBOL)} on Saxo "
+                f"{trade_analyst.ENVIRONMENT} is stored yet.</p>")
 
+    entry, *earlier = analyses
+    earlier_html = ""
+    if earlier:
+        links = "".join(
+            f"<li><a href='./tick?id={e.get('RowId', 0)}'>"
+            f"{time.strftime('%Y-%m-%d %H:%M', time.localtime(e.get('receivedAt', 0)))}</a> \u00b7 "
+            f"{html.escape(_with_arrow(((e.get('Signal') or {}).get('Analysis') or {}).get('Bias')))}</li>" for e in earlier)
+        earlier_html = f"<h3 class='section-sub'>Earlier analyses</h3><ul class='note'>{links}</ul>"
     signal = entry.get("Signal") or {}
     ts = time.strftime("%Y-%m-%d %H:%M", time.localtime(entry.get("receivedAt", 0)))
     input_tokens, output_tokens = entry.get("InputTokens"), entry.get("OutputTokens")
@@ -838,7 +870,7 @@ def _render_ai_result_block(entry):
     return (
         f"<p class='note'>{' · '.join(meta_bits)}</p>"
         f"<p><b>Question:</b> {html.escape(str(signal.get('Question') or ''))}</p>"
-        f"{_render_analysis_fields(signal)}"
+        f"{_render_analysis_fields(signal)}{earlier_html}"
     )
 
 
@@ -1006,8 +1038,7 @@ def render_page(notice=None, good=True, before=None):
     else:
         last_check_block = ""
 
-    latest_analysis = next((e for e in reversed(entries) if e.get("Status") == "Analysis"), None)
-    ai_result_block = _render_ai_result_block(latest_analysis)
+    ai_result_block = _render_ai_result_block(trade_analyst.analyses())
 
     return PAGE.format(
         symbol=html.escape(trade_analyst.SYMBOL), banner=banner,

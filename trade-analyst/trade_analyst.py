@@ -425,6 +425,13 @@ def history(limit=100):
         return list(_entries[-limit:])
 
 
+def analyses():
+    """Every kept agent analysis, newest first. Not cut to the newest rows like history(): checks arrive every few minutes and
+    would push the last analysis out within hours."""
+    with _ingest_lock:
+        return [e for e in reversed(_entries) if e.get("Status") == "Analysis"]
+
+
 def latest():
     h = history(limit=1)
     return h[-1] if h else None
