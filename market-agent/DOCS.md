@@ -6,6 +6,14 @@ Market Agent is a Home Assistant panel that displays live checks from a backend 
 
 Before starting the add-on, set `workflow_service_host` in its local Home Assistant options to the hostname or address of your own HTTPS backend. This value is intentionally blank by default and is not stored in this repository. Also set `market_agent_symbol` to the instrument or data key you want the panel to display; the add-on makes sure the backend watches it (it creates or updates that symbol's workflow on every connect) and shows only that symbol's runs; no private or product-specific value is bundled as a default. `saxo_environment` (`Sim` or `Live`) is the environment that workflow reads.
 
+## Sign in
+
+Open the panel and choose **Sign in with GitHub**. It shows a code: open GitHub from the button, enter the code and approve it. The GitHub account must be a user of your backend. The add-on then acts as that user and stays signed in, also across restarts, until that user is removed or disconnects it in the backend; the panel then asks again. Everyone who can open the panel sees it under that account.
+
+The add-on keeps the backend's access token in its private storage and never logs or shows it. Home Assistant backups of the add-on include that storage, so treat them as confidential. The backend must offer the OAuth device flow at `/auth/device/start` and `/auth/device/token`.
+
+## Other settings
+
 Optional settings let you provide a notification service, a login URL, or backend configuration overrides. Store any environment-specific value only in your own Home Assistant configuration.
 
 ## Panel

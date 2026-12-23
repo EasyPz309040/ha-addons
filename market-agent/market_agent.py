@@ -23,10 +23,13 @@ feature; it just happens to share ui.py's container.
 
 Notifications go through the Supervisor's own proxied Home Assistant API
 (config.yaml's homeassistant_api: true + the auto-injected
-SUPERVISOR_TOKEN env var) - not the separate cluster-to-HA notify
-plumbing documented in ACTION-PLAN.md, which exists for k3s pods that
-have no Supervisor of their own. An add-on always has one, so no
-long-lived token or secret is needed here.
+SUPERVISOR_TOKEN env var), so notifications need no token of their own.
+
+The Workflow Service needs a sign-in. The panel offers one with GitHub (the
+OAuth device flow, RFC 8628): it shows a code, the user approves it on any
+device, and the Workflow Service answers with a token of its own that acts
+as that user. The token is kept in the add-on's private /data, never logged
+and never shown; no GitHub key is involved here.
 """
 import json
 import logging
@@ -53,14 +56,9 @@ log = logging.getLogger("market_agent")
 # would otherwise silently produce a malformed "https:///saxo/login" URL -
 # real failure mode, not hypothetical, caught after a user report.
 #
-# xweb.kumuruku.com, not the old 192.168.0.201 - the Workflow Service's
-# xweb-lan Service stopped being directly LAN-reachable on 2026-08-29 in
-# favor of a real, LAN-only, HTTPS Traefik Ingress (lan-only Middleware +
-# a genuine Let's Encrypt certificate, same as pihole/cows/rancher). This
-# add-on's own workflow_service_host config still defaults to whichever
-# hostname is actually reachable, so nothing but this one default value
-# needed to change here.
-XWEB_HOST = os.environ.get("XWEB_HOST", "").strip() or "xweb.kumuruku.com"
+# No default: the host is private to each installation, and without one the
+# panel asks for it and nothing connects.
+XWEB_HOST = os.environ.get("XWEB_HOST", "").strip()
 SYMBOL = os.environ.get("MARKET_AGENT_SYMBOL", "").strip() or "XAGUSD"
 # The Saxo environment of the workflow this panel watches; every request names it. Sim unless set to Live.
 ENVIRONMENT = "Live" if os.environ.get("SAXO_ENVIRONMENT", "").strip().lower() == "live" else "Sim"
@@ -127,10 +125,8 @@ HUB_URL = f"https://{XWEB_HOST}/streamHub"
 # Fallback chain, used only until the Workflow Service's own broadcast
 # carries a PublicLoginUrl (see _public_login_url below - that's the
 # preferred source once it's actually arriving). No domain name belongs
-# in this repo's source - it's public. Defaults to XWEB_HOST (LAN-only
-# via the lan-only Middleware on xweb.kumuruku.com's own Ingress - tapping
-# this link from off the LAN gets a 403 there, same practical limitation
-# as before when it was just an unreachable LAN IP, not a new one). A
+# in this repo's source - it's public. Defaults to XWEB_HOST, which may
+# not be reachable away from home. A
 # user who wants this link to survive being tapped from a notification
 # away from home, before the Workflow Service side of this is live, can
 # set auth_login_url in the add-on's own config to their own WAN hostname
@@ -172,6 +168,125 @@ def auth_status():
     """
     with _auth_status_lock:
         return _last_auth_status
+
+
+TOKENFILE = Path(os.environ.get("TOKEN_FILE", "/data/workflow-service-token"))
+DEVICE_START_URL = f"https://{XWEB_HOST}/auth/device/start"
+DEVICE_TOKEN_URL = f"https://{XWEB_HOST}/auth/device/token"
+_signed_in = threading.Event()  # set while there is a token; the hub thread waits for it
+_token = None
+_sign_in = None  # the sign-in being waited for: {"user_code", "verification_uri", ...}, or {"error": text}
+_sign_in_lock = threading.Lock()
+
+
+def _load_token():
+    global _token
+    try:
+        _token = TOKENFILE.read_text(encoding="utf-8").strip() or None
+    except OSError:
+        _token = None
+    if _token:
+        _signed_in.set()
+
+
+def signed_in():
+    return _signed_in.is_set()
+
+
+def sign_in_state():
+    with _sign_in_lock:
+        return _sign_in
+
+
+def sign_out():
+    """Forgets the token, so the panel asks for a new sign-in. Called when the
+    Workflow Service no longer accepts it (the user was removed, or
+    disconnected this add-on)."""
+    global _token
+    if not _signed_in.is_set():
+        return
+    log.warning("the sign-in is no longer accepted; sign in again in the panel")
+    _signed_in.clear()
+    _token = None
+    TOKENFILE.unlink(missing_ok=True)
+    notify("Market Agent", "Signed out. Open the panel to sign in again.")
+    _drop_connection()
+
+
+def _open(request, timeout):
+    """urlopen with this add-on's sign-in. A 401 about the sign-in itself (it
+    names the Bearer scheme; one about the broker login does not) signs out."""
+    if isinstance(request, str):
+        request = urllib.request.Request(request)
+    request.add_header("Authorization", f"Bearer {_token}")
+    try:
+        return urllib.request.urlopen(request, timeout=timeout)
+    except urllib.error.HTTPError as e:
+        if e.code == 401 and "Bearer" in (e.headers.get("WWW-Authenticate") or ""):
+            sign_out()
+        raise
+
+
+def start_sign_in():
+    """Asks for a sign-in code and waits for its approval in the background."""
+    global _sign_in
+    try:
+        request = urllib.request.Request(DEVICE_START_URL, data=b"", method="POST")
+        with urllib.request.urlopen(request, timeout=15) as resp:
+            started = json.loads(resp.read().decode())
+        with _sign_in_lock:
+            _sign_in = started
+    except Exception as e:
+        reason = e.read().decode(errors="replace") if isinstance(e, urllib.error.HTTPError) else str(e)
+        log.warning("sign-in could not start: %s", reason)
+        with _sign_in_lock:
+            _sign_in = {"error": "Device Flow is not enabled in the GitHub OAuth app of the Workflow Service."
+                        if "device_flow_disabled" in reason else
+                        "The sign-in could not start. Check that the Workflow Service is running and try again."}
+        return
+    threading.Thread(target=_wait_for_approval, args=(started,), name="market-agent-sign-in", daemon=True).start()
+
+
+def _wait_for_approval(started):
+    global _sign_in, _token
+    interval = started.get("interval", 5)
+    deadline = time.monotonic() + started.get("expires_in", 900)
+    url = f"{DEVICE_TOKEN_URL}?{urllib.parse.urlencode({'deviceCode': started['device_code']})}"
+    result = {"error": "The code ran out before it was approved. Try again."}
+    while time.monotonic() < deadline:
+        time.sleep(interval)
+        with _sign_in_lock:
+            if _sign_in is not started:
+                return  # a newer sign-in replaced this one
+        try:
+            with urllib.request.urlopen(urllib.request.Request(url, data=b"", method="POST"), timeout=15) as resp:
+                token = json.loads(resp.read().decode())["access_token"]
+        except urllib.error.HTTPError as e:
+            try:
+                error = json.loads(e.read().decode()).get("error")
+            except ValueError:
+                error = None
+            if error == "slow_down":
+                interval += 5
+            if error == "access_denied":
+                result = {"error": "Access denied: it was declined, or this GitHub account is not a user of the Workflow Service."}
+                break
+            if error in ("expired_token", "incorrect_device_code", "device_flow_disabled"):
+                break
+            continue  # not approved yet, or a passing error
+        except Exception as e:
+            log.warning("sign-in check failed, trying again: %s", e)
+            continue
+        TOKENFILE.touch(mode=0o600)
+        TOKENFILE.write_text(token, encoding="utf-8")
+        _token = token
+        result = None
+        _signed_in.set()
+        log.info("signed in")
+        break
+    with _sign_in_lock:
+        if _sign_in is started:
+            _sign_in = result
 
 
 SHARE = Path("/share/market-agent")
@@ -481,7 +596,7 @@ def _on_result_row(raw, notify_events=True):
 def _fetch_rows(**params):
     params = {"symbol": SYMBOL, "env": ENVIRONMENT, **params}
     query = urllib.parse.urlencode({k: v for k, v in params.items() if v is not None})
-    with urllib.request.urlopen(f"{RESULTS_URL}?{query}", timeout=15) as resp:
+    with _open(f"{RESULTS_URL}?{query}", timeout=15) as resp:
         return json.loads(resp.read().decode())
 
 
@@ -499,7 +614,7 @@ def full_entry(row_id):
     if cached is not None:
         return cached
     try:
-        with urllib.request.urlopen(f"{RESULT_URL}?id={int(row_id)}", timeout=15) as resp:
+        with _open(f"{RESULT_URL}?id={int(row_id)}", timeout=15) as resp:
             raw = json.loads(resp.read().decode())
         row = TradeAnalysisResultRow.model_validate(raw)
     except (urllib.error.URLError, ValueError, ValidationError) as e:
@@ -626,10 +741,12 @@ def trigger_real_run():
         ANALYZE_URL, data=json.dumps({"symbol": SYMBOL, "environment": ENVIRONMENT}).encode(), method="POST",
         headers={"Content-Type": "application/json"})
     try:
-        with urllib.request.urlopen(req, timeout=60) as resp:
+        with _open(req, timeout=60) as resp:
             return True, resp.read().decode(errors="replace")
     except urllib.error.HTTPError as e:
         body = e.read().decode(errors="replace")
+        if not signed_in():
+            return False, "Signed out. Sign in again."
         if e.code == 401:
             notify("Market Agent", f"Login required: {login_url()}", url=login_url())
             return False, f"Authentication required. Log in: {login_url()}"
@@ -662,7 +779,7 @@ def _push_agent_config():
     req = urllib.request.Request(WORKFLOW_URL, data=json.dumps(body).encode(), method="POST",
                                   headers={"Content-Type": "application/json"})
     try:
-        urllib.request.urlopen(req, timeout=10).close()
+        _open(req, timeout=10).close()
     except Exception as e:
         log.warning("push workflow settings failed: %s", e)
 
@@ -675,11 +792,8 @@ def _connect_once():
     _set_connection_state("connecting")
     closed = threading.Event()
     hub = (HubConnectionBuilder()
-           # No verify_ssl override any more - HUB_URL is https:// against a
-           # real Let's Encrypt certificate now (xweb.kumuruku.com's Traefik
-           # Ingress, since 2026-08-29), not a bare LAN IP that would have
-           # needed one.
-           .with_url(HUB_URL)
+           # No verify_ssl override: the host needs a real certificate.
+           .with_url(HUB_URL, options={"headers": {"Authorization": f"Bearer {_token}"}})
            .with_automatic_reconnect({
                "type": "raw",
                "keep_alive_interval": 10,
@@ -742,6 +856,7 @@ def _connect_once():
 def _run_forever():
     backoff = 5
     while True:
+        _signed_in.wait()
         try:
             _connect_once()
             backoff = 5  # a connection that made it up at all resets backoff
@@ -780,14 +895,26 @@ def _watchdog_loop():
 
 
 def _watchdog_check():
+    if not signed_in():
+        return
     if connection_status() != "connected":
-        return  # already reconnecting/disconnected - _run_forever already owns this
+        # _run_forever already owns the reconnect. The hub does not say why it is refused, so ask over REST: _open
+        # signs out if it is the sign-in.
+        try:
+            _fetch_rows(limit=1)
+        except (urllib.error.URLError, ValueError):
+            pass
+        return
     if not _history_loaded:
         _sync_history()  # the connect-time load failed (xWeb up, results endpoint not yet)
         return
     if _sync_history() == 0:
         return
     log.warning("market agent got new rows over REST that the hub never delivered - forcing reconnect")
+    _drop_connection()
+
+
+def _drop_connection():
     with _current_hub_lock:
         hub = _current_hub
         closed = _current_closed
@@ -816,7 +943,10 @@ def start_background_thread():
         (SHARE / "log.jsonl").unlink(missing_ok=True)
     except OSError:
         pass
+    if not XWEB_HOST:
+        log.warning("workflow_service_host is not set in the add-on's options")
+        return
+    _load_token()
     t = threading.Thread(target=_run_forever, name="market-agent-hub", daemon=True)
     t.start()
     threading.Thread(target=_watchdog_loop, name="market-agent-watchdog", daemon=True).start()
-    return t

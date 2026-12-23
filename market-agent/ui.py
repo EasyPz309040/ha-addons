@@ -2,8 +2,10 @@
 """Web UI for the Market Agent add-on, served through HA ingress.
 
 Ingress means Home Assistant proxies this panel behind its own auth, so no
-port is exposed on the LAN and there is no separate login. All paths must
-be relative - HA serves the panel under a generated prefix that changes.
+port is exposed on the LAN. The add-on itself signs in to the Workflow
+Service with GitHub, once: until it has, every path shows the sign-in page.
+All paths must be relative - HA serves the panel under a generated prefix
+that changes.
 
 The actual work (the persistent Workflow Service subscription, history,
 notifications) lives in market_agent.py - this module is just the page.
@@ -888,6 +890,48 @@ def _history_rows(entries):
     return rows
 
 
+SIGN_IN_PAGE = """<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Market Agent</title>
+{refresh}
+<style>
+{font_face}
+:root {{ color-scheme: light dark; }}
+body {{ font-family: system-ui, -apple-system, "Segoe UI", sans-serif; display: grid; place-items: center; min-height: 90vh; margin: 0; padding: 1rem; }}
+main {{ max-width: 24rem; text-align: center; line-height: 1.5; }}
+h1 {{ font-family: 'osifont', system-ui, -apple-system, "Segoe UI", sans-serif; }}
+.code {{ font: 700 2rem ui-monospace, monospace; letter-spacing: .1em; margin: 1rem 0; user-select: all; }}
+.button {{ display: inline-block; padding: .8rem 1.4rem; font: inherit; font-weight: 600; color: #fff; background: #1f6feb; border: 0; border-radius: 6px;
+  text-decoration: none; cursor: pointer; }}
+.error {{ color: #e53935; }}
+</style>
+</head>
+<body><main><h1>Market Agent</h1>{content}</main></body>
+</html>"""
+
+
+def render_sign_in_page():
+    state = market_agent.sign_in_state() or {}
+    code = state.get("user_code")
+    if not market_agent.XWEB_HOST:
+        content = "<p>Set <b>workflow_service_host</b> in this add-on's configuration, then restart it.</p>"
+    elif code:
+        content = (
+            "<p>Open GitHub, enter this code and approve it. This page continues by itself.</p>"
+            f"<div class='code'>{html.escape(code)}</div>"
+            f"<a class='button' href='{html.escape(state['verification_uri'], quote=True)}' target='_blank' rel='noopener noreferrer'>Open GitHub</a>")
+    else:
+        error = f"<p class='error'>{html.escape(state['error'])}</p>" if state.get("error") else ""
+        content = (
+            f"{error}<p>Sign in to connect this add-on. It then acts as you, until you disconnect it.</p>"
+            "<form method='post' action='./sign-in'><button class='button'>Sign in with GitHub</button></form>")
+    return SIGN_IN_PAGE.format(
+        font_face=FONT_FACE, content=content, refresh="<meta http-equiv='refresh' content='5;url=./'>" if code else "")
+
+
 def render_page(notice=None, good=True, before=None):
     # PascalCase throughout below (Status, Metrics, Triggered, Reasons,
     # EvalCandles, CloseBid/CloseAsk) - matches the C# property names on
@@ -1100,6 +1144,8 @@ class Handler(BaseHTTPRequestHandler):
             # Immutable: the filename would change if the font ever did.
             return self._send(data, ctype="font/woff",
                                headers={"Cache-Control": "public, max-age=31536000, immutable"})
+        if not market_agent.signed_in():
+            return self._send(render_sign_in_page())
         if self._path().endswith("/tick"):
             try:
                 row_id = int(self._query("id"))
@@ -1113,6 +1159,11 @@ class Handler(BaseHTTPRequestHandler):
         return self._send(render_page(before=before))
 
     def do_POST(self):
+        if not market_agent.signed_in():
+            if self._path().endswith("/sign-in"):
+                market_agent.start_sign_in()
+            # Back to the page by GET, so that its refresh does not ask for another code.
+            return self._send("", status=303, headers={"Location": "./"})
         ok, msg = market_agent.trigger_real_run()
         return self._send(render_page(notice=msg, good=ok))
 
