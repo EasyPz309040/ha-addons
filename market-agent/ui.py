@@ -896,14 +896,15 @@ SIGN_IN_PAGE = """<!doctype html>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Market Agent</title>
-{refresh}
 <style>
 {font_face}
 :root {{ color-scheme: light dark; }}
-body {{ font-family: system-ui, -apple-system, "Segoe UI", sans-serif; display: grid; place-items: center; min-height: 90vh; margin: 0; padding: 1rem; }}
-main {{ max-width: 24rem; text-align: center; line-height: 1.5; }}
+body {{ font-family: system-ui, -apple-system, "Segoe UI", sans-serif; margin: 0; padding: 16px; background: transparent; }}
+main {{ max-width: 24rem; margin: 0 auto; text-align: center; line-height: 1.5; }}
 h1 {{ font-family: 'osifont', system-ui, -apple-system, "Segoe UI", sans-serif; }}
-.code {{ font: 700 2rem ui-monospace, monospace; letter-spacing: .1em; margin: 1rem 0; user-select: all; }}
+.code {{ font: 700 2rem ui-monospace, monospace; width: 100%; box-sizing: border-box; margin: 1rem 0; padding: .5rem; text-align: center;
+  color: inherit; background: transparent; border: 1px solid #8888; border-radius: 6px; }}
+.button {{ margin-bottom: .8rem; }}
 .button {{ display: inline-block; padding: .8rem 1.4rem; font: inherit; font-weight: 600; color: #fff; background: #1f6feb; border: 0; border-radius: 6px;
   text-decoration: none; cursor: pointer; }}
 .error {{ color: #e53935; }}
@@ -911,6 +912,26 @@ h1 {{ font-family: 'osifont', system-ui, -apple-system, "Segoe UI", sans-serif; 
 </head>
 <body><main><h1>Market Agent</h1>{content}</main></body>
 </html>"""
+
+# The page must not reload while the code is on it, or a selection is lost: it asks in the background and only reloads once the
+# code is no longer the answer (approved, declined or run out). Two ways to copy, since navigator.clipboard is missing where Home
+# Assistant is opened over plain http, and execCommand is refused by some browsers.
+SIGN_IN_JS = """<script>
+const code = document.getElementById('code')
+function copyCode() {
+  code.focus()
+  code.setSelectionRange(0, code.value.length)
+  const say = (copied) => { document.getElementById('copy').textContent = copied ? 'Copied' : 'Hold the code to copy it' }
+  const copied = document.execCommand('copy')
+  if (navigator.clipboard) navigator.clipboard.writeText(code.value).then(() => say(true), () => say(copied))
+  else say(copied)
+}
+setInterval(async () => {
+  try {
+    if (!(await (await fetch('./', { cache: 'no-store' })).text()).includes(code.value)) location.reload()
+  } catch { /* offline for a moment; asked again */ }
+}, 4000)
+</script>"""
 
 
 def render_sign_in_page():
@@ -920,16 +941,18 @@ def render_sign_in_page():
         content = "<p>Set <b>workflow_service_host</b> in this add-on's configuration, then restart it.</p>"
     elif code:
         content = (
-            "<p>Open GitHub, enter this code and approve it. This page continues by itself.</p>"
-            f"<div class='code'>{html.escape(code)}</div>"
-            f"<a class='button' href='{html.escape(state['verification_uri'], quote=True)}' target='_blank' rel='noopener noreferrer'>Open GitHub</a>")
+            "<p>The button copies this code and opens GitHub. Paste it there and approve, then come back: this page continues by itself.</p>"
+            f"<input class='code' id='code' readonly value='{html.escape(code, quote=True)}' aria-label='Code'>"
+            f"<a class='button' onclick='copyCode()' href='{html.escape(state['verification_uri'], quote=True)}' target='_blank' rel='noopener noreferrer'>"
+            "Copy code and open GitHub</a><br>"
+            "<button class='button' id='copy' type='button' onclick='copyCode()'>Copy code only</button>"
+            + SIGN_IN_JS)
     else:
         error = f"<p class='error'>{html.escape(state['error'])}</p>" if state.get("error") else ""
         content = (
             f"{error}<p>Sign in to connect this add-on. It then acts as you, until you disconnect it.</p>"
             "<form method='post' action='./sign-in'><button class='button'>Sign in with GitHub</button></form>")
-    return SIGN_IN_PAGE.format(
-        font_face=FONT_FACE, content=content, refresh="<meta http-equiv='refresh' content='5;url=./'>" if code else "")
+    return SIGN_IN_PAGE.format(font_face=FONT_FACE, content=content)
 
 
 def render_page(notice=None, good=True, before=None):
@@ -1162,7 +1185,7 @@ class Handler(BaseHTTPRequestHandler):
         if not market_agent.signed_in():
             if self._path().endswith("/sign-in"):
                 market_agent.start_sign_in()
-            # Back to the page by GET, so that its refresh does not ask for another code.
+            # Back to the page by GET, so that a reload does not ask for another code.
             return self._send("", status=303, headers={"Location": "./"})
         ok, msg = market_agent.trigger_real_run()
         return self._send(render_page(notice=msg, good=ok))

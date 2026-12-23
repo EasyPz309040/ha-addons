@@ -8,7 +8,7 @@ Before starting the add-on, set `workflow_service_host` in its local Home Assist
 
 ## Sign in
 
-Open the panel and choose **Sign in with GitHub**. It shows a code: open GitHub from the button, enter the code and approve it. The GitHub account must be a user of your backend. The add-on then acts as that user and stays signed in, also across restarts, until that user is removed or disconnects it in the backend; the panel then asks again. Everyone who can open the panel sees it under that account.
+Open the panel and choose **Sign in with GitHub**. It shows a code: copy it, open GitHub from the button, paste the code and approve it. The GitHub account must be a user of your backend. The add-on then acts as that user and stays signed in, also across restarts, until that user is removed or disconnects it in the backend; the panel then asks again. Everyone who can open the panel sees it under that account.
 
 The add-on keeps the backend's access token in its private storage and never logs or shows it. Home Assistant backups of the add-on include that storage, so treat them as confidential. The backend must offer the OAuth device flow at `/auth/device/start` and `/auth/device/token`.
 
