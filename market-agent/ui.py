@@ -902,10 +902,15 @@ SIGN_IN_PAGE = """<!doctype html>
 body {{ font-family: system-ui, -apple-system, "Segoe UI", sans-serif; margin: 0; padding: 16px; background: transparent; }}
 main {{ max-width: 24rem; margin: 0 auto; text-align: center; line-height: 1.5; }}
 h1 {{ font-family: 'osifont', system-ui, -apple-system, "Segoe UI", sans-serif; }}
-.code {{ font: 700 2rem ui-monospace, monospace; width: 100%; box-sizing: border-box; margin: 1rem 0; padding: .5rem; text-align: center;
-  color: inherit; background: transparent; border: 1px solid #8888; border-radius: 6px; }}
-.button {{ margin-bottom: .8rem; }}
-.button {{ display: inline-block; padding: .8rem 1.4rem; font: inherit; font-weight: 600; color: #fff; background: #1f6feb; border: 0; border-radius: 6px;
+.code {{ font: 700 2rem ui-monospace, monospace; flex: 1; min-width: 0; padding: .6rem 0 .6rem 48px; text-align: center;
+  color: inherit; background: transparent; border: 0; outline: 0; }}
+.box {{ display: flex; align-items: center; margin: 1rem 0; border: 1px solid rgba(127,127,127,.35); border-radius: 10px; }}
+.copy {{ flex: none; width: 48px; height: 48px; padding: 12px; color: inherit; opacity: .7; background: none; border: 0; cursor: pointer; }}
+.copy svg {{ display: block; width: 24px; height: 24px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }}
+.copy .done, .copy.copied .todo {{ display: none; }}
+.copy.copied {{ color: #43a047; opacity: 1; }}
+.copy.copied .done {{ display: inline; }}
+.button {{ display: inline-block; padding: 12px 24px; font: inherit; font-weight: 700; color: #fff; background: #039be5; border: 0; border-radius: 999px;
   text-decoration: none; cursor: pointer; }}
 .error {{ color: #e53935; }}
 </style>
@@ -921,7 +926,7 @@ const code = document.getElementById('code')
 function copyCode() {
   code.focus()
   code.setSelectionRange(0, code.value.length)
-  const say = (copied) => { document.getElementById('copy').textContent = copied ? 'Copied' : 'Hold the code to copy it' }
+  const say = (copied) => document.getElementById('copy').classList.toggle('copied', copied)
   const copied = document.execCommand('copy')
   if (navigator.clipboard) navigator.clipboard.writeText(code.value).then(() => say(true), () => say(copied))
   else say(copied)
@@ -941,11 +946,13 @@ def render_sign_in_page():
         content = "<p>Set <b>workflow_service_host</b> in this add-on's configuration, then restart it.</p>"
     elif code:
         content = (
-            "<p>The button copies this code and opens GitHub. Paste it there and approve, then come back: this page continues by itself.</p>"
-            f"<input class='code' id='code' readonly value='{html.escape(code, quote=True)}' aria-label='Code'>"
+            "<p>Paste this code at GitHub and approve. Then come back: this page continues by itself.</p>"
+            f"<div class='box'><input class='code' id='code' readonly value='{html.escape(code, quote=True)}' aria-label='Code'>"
+            "<button class='copy' id='copy' type='button' onclick='copyCode()' aria-label='Copy code'><svg viewBox='0 0 24 24' aria-hidden='true'>"
+            "<g class='todo'><rect x='9' y='9' width='12' height='12' rx='2'/><path d='M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1'/></g>"
+            "<path class='done' d='M5 13l5 5 9-11'/></svg></button></div>"
             f"<a class='button' onclick='copyCode()' href='{html.escape(state['verification_uri'], quote=True)}' target='_blank' rel='noopener noreferrer'>"
-            "Copy code and open GitHub</a><br>"
-            "<button class='button' id='copy' type='button' onclick='copyCode()'>Copy code only</button>"
+            "Open GitHub</a>"
             + SIGN_IN_JS)
     else:
         error = f"<p class='error'>{html.escape(state['error'])}</p>" if state.get("error") else ""
