@@ -903,8 +903,8 @@ body {{ font-family: system-ui, -apple-system, "Segoe UI", sans-serif; margin: 0
 main {{ max-width: 24rem; margin: 0 auto; text-align: center; line-height: 1.5; }}
 h1 {{ font-family: 'osifont', system-ui, -apple-system, "Segoe UI", sans-serif; }}
 .code {{ font: 700 2rem ui-monospace, monospace; flex: 1; min-width: 0; padding: .6rem 0 .6rem 48px; text-align: center;
-  color: inherit; background: transparent; border: 0; outline: 0; }}
-.box {{ display: flex; align-items: center; margin: 1rem 0; border: 1px solid rgba(127,127,127,.35); border-radius: 10px; }}
+  color: inherit; background: transparent; border: 0; outline: 0; cursor: pointer; }}
+.box {{ display: flex; align-items: center; margin: 1rem 0; border: 1px solid rgba(127,127,127,.35); border-radius: 10px; cursor: pointer; }}
 .copy {{ flex: none; width: 48px; height: 48px; padding: 12px; color: inherit; opacity: .7; background: none; border: 0; cursor: pointer; }}
 .copy svg {{ display: block; width: 24px; height: 24px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }}
 .copy .done, .copy.copied .todo {{ display: none; }}
@@ -947,8 +947,8 @@ def render_sign_in_page():
     elif code:
         content = (
             "<p>Paste this code at GitHub and approve. Then come back: this page continues by itself.</p>"
-            f"<div class='box'><input class='code' id='code' readonly value='{html.escape(code, quote=True)}' aria-label='Code'>"
-            "<button class='copy' id='copy' type='button' onclick='copyCode()' aria-label='Copy code'><svg viewBox='0 0 24 24' aria-hidden='true'>"
+            f"<div class='box' onclick='copyCode()'><input class='code' id='code' readonly value='{html.escape(code, quote=True)}' aria-label='Code'>"
+            "<button class='copy' id='copy' type='button' aria-label='Copy code'><svg viewBox='0 0 24 24' aria-hidden='true'>"
             "<g class='todo'><rect x='9' y='9' width='12' height='12' rx='2'/><path d='M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1'/></g>"
             "<path class='done' d='M5 13l5 5 9-11'/></svg></button></div>"
             f"<a class='button' onclick='copyCode()' href='{html.escape(state['verification_uri'], quote=True)}' target='_blank' rel='noopener noreferrer'>"
