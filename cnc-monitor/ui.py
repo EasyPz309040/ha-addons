@@ -127,6 +127,7 @@ let epoch = "", seq = 0;
 const shutdown = document.getElementById("shutdown");
 shutdown.onclick = async () => {
   if (!confirm("Shut down the machine's Pi?\\n\\nIt can only be started again at the machine.")) return;
+  answered = false;  // so the next refresh does not wipe this text
   show("answer", "Sending…");
   const sent = await fetch("./shutdown", {method: "POST", headers: {"X-Requested-With": "cnc-monitor"}})
     .then(r => r.ok, () => false);
