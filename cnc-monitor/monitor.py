@@ -122,8 +122,9 @@ def start():
         return
     import paho.mqtt.client as mqtt
 
-    def on_connect(client, userdata, flags, reason, properties):
-        if reason.is_failure:
+    # paho-mqtt 2.x passes reason objects; 1.x (what Alpine ships) passes numbers.
+    def on_connect(client, userdata, flags, reason, properties=None):
+        if reason != 0:
             print(f"MQTT broker refused the connection: {reason}", flush=True)
             _set_broker("refused")
             return
@@ -131,13 +132,20 @@ def start():
         _set_broker("connected")
         client.subscribe([(ONLINE_TOPIC, 0), (STATUS_TOPIC, 0), (LOG_TOPIC, 0)])
 
-    def on_disconnect(client, userdata, flags, reason, properties):
-        if not reason.is_failure:
+    def on_disconnect(client, userdata, *args):
+        reason = args[0] if len(args) == 1 else args[1]  # 1.x: (rc), 2.x: (flags, reason, properties)
+        if reason == 0:
             return
         print(f"Lost the MQTT broker: {reason}", flush=True)
-        _set_broker("connecting")
+        with _lock:
+            refused = _broker == "refused"
+        if not refused:
+            _set_broker("connecting")
 
-    client = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2)
+    if hasattr(mqtt, "CallbackAPIVersion"):
+        client = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2)
+    else:
+        client = mqtt.Client()
     client.on_connect = on_connect
     client.on_disconnect = on_disconnect
     client.on_message = lambda c, u, m: handle(m.topic, m.payload)

@@ -1,5 +1,5 @@
 name: "EasyPz CNC Monitor"
-version: "0.2.1"
+version: "0.2.2"
 slug: "cnc-monitor"
 description: "A panel for watching the status of a CNC machine."
 url: "https://github.com/EasyPz309040/ha-addons/tree/main/cnc-monitor"
