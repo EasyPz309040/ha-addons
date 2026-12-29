@@ -39,16 +39,24 @@ PAGE = """<!DOCTYPE html>
 @media (prefers-color-scheme: dark) {
   :root { --bg: #111418; --card: #1a1f26; --text: #e8ebf0; --muted: #9aa5b5; --line: #2b323c; }
 }
-body { margin: 0; padding: 24px 16px; background: var(--bg); color: var(--text);
+body { margin: 0; padding: 16px; background: var(--bg); color: var(--text);
        font-family: system-ui, -apple-system, "Segoe UI", sans-serif; }
-main { max-width: 640px; margin: 0 auto; }
-header { display: flex; align-items: center; gap: 16px; margin-bottom: 20px; }
+header { display: flex; align-items: center; gap: 16px; margin-bottom: 16px; }
 header img { width: 72px; height: 72px; }
-header.banner { display: block; text-align: center; }
-header.banner img { width: 100%; max-width: 480px; height: auto; }
-header.banner h1 { margin-top: 8px; font-size: 1.2rem; color: var(--muted); }
+header.banner img { width: auto; height: 96px; max-width: 70%; }
 h1 { margin: 0; font-family: 'osifont', system-ui, sans-serif; font-size: 1.8rem; }
+/* Status and log on the left, the 3D view takes the rest; one column when narrow. */
+main { display: grid; gap: 16px; grid-template-columns: minmax(320px, 440px) minmax(0, 1fr);
+       grid-template-rows: auto 1fr; grid-template-areas: "status position" "log position";
+       min-height: calc(100vh - 144px); }
+@media (max-width: 900px) {
+  main { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto;
+         grid-template-areas: "status" "position" "log"; min-height: 0; }
+}
 section { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 16px; }
+#status-card { grid-area: status; }
+#position-card { grid-area: position; display: flex; flex-direction: column; }
+#log-card { grid-area: log; display: flex; flex-direction: column; min-height: 200px; }
 h2 { margin: 0 0 6px; font-size: 1rem; }
 p { margin: 0; color: var(--muted); }
 #summary { font-size: 1.3rem; color: var(--text); }
@@ -56,17 +64,18 @@ dl { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; margin: 16
 dt { color: var(--muted); font-size: 0.85rem; }
 dd { margin: 0; font-size: 1.5rem; font-variant-numeric: tabular-nums; }
 small { color: var(--muted); }
-section + section { margin-top: 16px; }
-canvas { display: block; width: 100%; height: 420px; touch-action: none; cursor: grab; }
-pre { max-height: 320px; overflow: auto; margin: 0; font-size: 0.8rem; white-space: pre-wrap; }
+canvas { display: block; flex: 1 1 0; width: 100%; min-height: 420px; touch-action: none; cursor: grab; }
+/* A zero basis, so a long log scrolls instead of stretching the page. */
+pre { flex: 1 1 0; min-height: 0; overflow: auto; margin: 0; font-size: 0.8rem; white-space: pre-wrap; }
+@media (max-width: 900px) { canvas { flex: none; height: 420px; } pre { flex: none; max-height: 320px; } }
 button { margin: 0 6px 8px 0; padding: 4px 12px; border: 1px solid var(--line); border-radius: 6px;
          background: var(--bg); color: var(--text); cursor: pointer; }
 </style>
 </head>
 <body>
-<main>
 __HEADER__
-  <section>
+<main>
+  <section id="status-card">
     <h2>Machine status</h2>
     <p id="summary">Loading…</p>
     <dl>
@@ -80,7 +89,7 @@ __HEADER__
     <small>Positions are machine coordinates and mean something only after homing.
     This is a display, not a safety signal.</small>
   </section>
-  <section>
+  <section id="position-card">
     <h2>Position</h2>
     <div>
       <button data-view="iso">3D</button><button data-view="top">Top</button>
@@ -90,7 +99,7 @@ __HEADER__
     <canvas id="view"></canvas>
     <small>Drag to rotate, scroll to zoom.</small>
   </section>
-  <section>
+  <section id="log-card">
     <h2>Log</h2>
     <pre id="log">No log received.</pre>
   </section>
@@ -147,13 +156,13 @@ refreshLog();
 
 
 DEFAULT_HEADER = """  <header>
-    <img src="./logo.svg" alt="EasyPz CNC Monitor logo">
+    <img src="./logo.svg?v=__LOGO__" alt="EasyPz CNC Monitor logo">
     <h1>EasyPz CNC Monitor</h1>
   </header>"""
 
 # A custom logo is usually wide and carries its own name, so it gets a banner.
 CUSTOM_HEADER = """  <header class="banner">
-    <img src="./logo.svg" alt="Logo">
+    <img src="./logo.svg?v=__LOGO__" alt="Logo">
     <h1>CNC Monitor</h1>
   </header>"""
 
@@ -162,7 +171,11 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         path = self.path.split("?")[0]
         if path == "/":
-            header = CUSTOM_HEADER if CUSTOM_LOGO.is_file() else DEFAULT_HEADER
+            custom = CUSTOM_LOGO.is_file()
+            header = CUSTOM_HEADER if custom else DEFAULT_HEADER
+            # A new address for each file, so a browser cannot show an old logo.
+            logo = CUSTOM_LOGO if custom else HERE / "logo.svg"
+            header = header.replace("__LOGO__", str(logo.stat().st_mtime_ns))
             self._send(PAGE.replace("__HEADER__", header).encode(),
                        "text/html; charset=utf-8", "no-store")
         elif path == "/status":
