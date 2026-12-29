@@ -45,7 +45,7 @@ body { margin: 0; padding: 16px; background: var(--bg); color: var(--text);
        font-family: system-ui, -apple-system, "Segoe UI", sans-serif; }
 h1 { margin: 0 0 8px; font-family: 'osifont', system-ui, sans-serif; font-size: 1.6rem; }
 .toolbar { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; }
-.toolbar img { height: 72px; max-width: 45%; object-fit: contain; object-position: right top; }
+.toolbar img { height: 96px; max-width: 45%; object-fit: contain; object-position: right top; }
 /* Status and log on the left, the 3D view takes the rest; one column when narrow. */
 main { display: grid; gap: 16px; grid-template-columns: minmax(320px, 440px) minmax(0, 1fr);
        grid-template-rows: auto 1fr; grid-template-areas: "status position" "log position";
