@@ -8,7 +8,7 @@ This public repository provides three independently configured Home Assistant ad
 |---|---|
 | [Cluster Control](cluster-control/) | Runs playbooks from a repository configured by the operator. |
 | [Trade Analyst](trade-analyst/) | Displays live data from a backend service configured by the operator. |
-| [CNC Monitor](cnc-monitor/) | A panel for watching the status of a CNC machine (scaffold, not connected yet). |
+| [CNC Monitor](cnc-monitor/) | A panel for watching the status of a CNC machine (read-only, over MQTT). |
 
 See each add-on's documentation for setup and options: [Cluster Control](cluster-control/DOCS.md), [Trade Analyst](trade-analyst/DOCS.md), [CNC Monitor](cnc-monitor/DOCS.md).
 

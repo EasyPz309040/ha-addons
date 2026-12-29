@@ -19,7 +19,7 @@ This is the public repository for Home Assistant add-on shells. It packages thre
 ha-addons/
   cluster-control/       public shell for operator-configured private playbooks
   trade-analyst/          thin configured SignalR/HTTP backend client
-  cnc-monitor/            CNC machine status panel (scaffold)
+  cnc-monitor/            read-only CNC status panel (MQTT)
   README.md              installation and repository overview
 ```
 

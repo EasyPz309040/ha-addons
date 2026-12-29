@@ -5,11 +5,17 @@ Ingress means Home Assistant proxies this panel behind its own auth, so no
 port is exposed on the LAN. All paths in the page must be relative - HA
 serves it under a generated prefix that changes.
 """
+import json
 import os
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from urllib.parse import parse_qs, urlsplit
+
+import monitor
 
 PORT = int(os.environ.get("INGRESS_PORT", "8099"))
+# Size of the box drawn in the 3D view, in mm.
+TRAVEL = [float(os.environ.get(f"TRAVEL_{a}") or d) for a, d in (("X", 300), ("Y", 300), ("Z", 100))]
 HERE = Path(__file__).parent
 # The installer's own logo, used instead of the bundled one when present.
 CUSTOM_LOGO = Path("/share/cnc-monitor/logo.svg")
@@ -17,6 +23,7 @@ CUSTOM_LOGO = Path("/share/cnc-monitor/logo.svg")
 # Served from their own routes. osifont is LGPL v3 with font exception:
 # https://github.com/hikikomori82/osifont
 ASSETS = {
+    "/view.js": ("view.js", "text/javascript; charset=utf-8"),
     "/font.woff": ("osifont-lgpl3fe.woff", "font/woff"),
 }
 
@@ -44,6 +51,16 @@ h1 { margin: 0; font-family: 'osifont', system-ui, sans-serif; font-size: 1.8rem
 section { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 16px; }
 h2 { margin: 0 0 6px; font-size: 1rem; }
 p { margin: 0; color: var(--muted); }
+#summary { font-size: 1.3rem; color: var(--text); }
+dl { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; margin: 16px 0; }
+dt { color: var(--muted); font-size: 0.85rem; }
+dd { margin: 0; font-size: 1.5rem; font-variant-numeric: tabular-nums; }
+small { color: var(--muted); }
+section + section { margin-top: 16px; }
+canvas { display: block; width: 100%; height: 420px; touch-action: none; cursor: grab; }
+pre { max-height: 320px; overflow: auto; margin: 0; font-size: 0.8rem; white-space: pre-wrap; }
+button { margin: 0 6px 8px 0; padding: 4px 12px; border: 1px solid var(--line); border-radius: 6px;
+         background: var(--bg); color: var(--text); cursor: pointer; }
 </style>
 </head>
 <body>
@@ -51,9 +68,79 @@ p { margin: 0; color: var(--muted); }
 __HEADER__
   <section>
     <h2>Machine status</h2>
-    <p>Not connected yet. Live status arrives in a later version.</p>
+    <p id="summary">Loading…</p>
+    <dl>
+      <div><dt>State</dt><dd id="state">–</dd></div>
+      <div><dt>Program</dt><dd id="interp">–</dd></div>
+      <div></div>
+      <div><dt>X (mm)</dt><dd id="x">–</dd></div>
+      <div><dt>Y (mm)</dt><dd id="y">–</dd></div>
+      <div><dt>Z (mm)</dt><dd id="z">–</dd></div>
+    </dl>
+    <small>Positions are machine coordinates and mean something only after homing.
+    This is a display, not a safety signal.</small>
+  </section>
+  <section>
+    <h2>Position</h2>
+    <div>
+      <button data-view="iso">3D</button><button data-view="top">Top</button>
+      <button data-view="front">Front</button><button data-view="side">Side</button>
+      <button id="clear">Clear trail</button>
+    </div>
+    <canvas id="view"></canvas>
+    <small>Drag to rotate, scroll to zoom.</small>
+  </section>
+  <section>
+    <h2>Log</h2>
+    <pre id="log">No log received.</pre>
   </section>
 </main>
+<script src="./view.js"></script>
+<script>
+const STATES = {estop: "E-stop", estop_reset: "E-stop reset", off: "Off", on: "On"};
+const INTERP = {idle: "Idle", reading: "Running", paused: "Paused", waiting: "Running"};
+const BROKER = {"not configured": "No MQTT broker configured", connecting: "Connecting to the MQTT broker…",
+                refused: "The MQTT broker refused the login"};
+const view = createView(document.getElementById("view"));
+for (const b of document.querySelectorAll("[data-view]")) b.onclick = () => view.look(b.dataset.view);
+document.getElementById("clear").onclick = () => fetch("./clear", {method: "POST"});
+let epoch = "", seq = 0;
+function show(id, text) { document.getElementById(id).textContent = text ?? "–"; }
+async function refresh() {
+  try {
+    const d = await (await fetch(`./status?epoch=${epoch}&seq=${seq}`, {cache: "no-store"})).json();
+    const s = d.status;
+    show("summary", BROKER[d.broker] ?? (d.online ? "Machine online" : "Machine offline"));
+    show("state", STATES[s.state]);
+    show("interp", INTERP[s.interp]);
+    for (const axis of ["x", "y", "z"])
+      show(axis, typeof s[axis] === "number" ? s[axis].toFixed(2) : null);
+    const t = d.trail, at = [s.x, s.y, s.z];
+    ({epoch, seq} = t);
+    view.update(d.travel, t.points, t.reset, at.every(v => typeof v === "number") ? at : null);
+  } catch (e) {
+    show("summary", "Cannot reach the add-on");
+    for (const id of ["state", "interp", "x", "y", "z"]) show(id, null);
+  }
+  setTimeout(refresh, 500);
+}
+async function refreshLog() {
+  try {
+    const lines = await (await fetch("./log", {cache: "no-store"})).json();
+    const box = document.getElementById("log");
+    const text = lines.join("\\n") || "No log received.";
+    if (box.textContent !== text) {
+      // Follow new lines unless the reader has scrolled up.
+      const atEnd = box.scrollHeight - box.scrollTop - box.clientHeight < 20;
+      box.textContent = text;
+      if (atEnd) box.scrollTop = box.scrollHeight;
+    }
+  } catch (e) {}
+  setTimeout(refreshLog, 5000);
+}
+refresh();
+refreshLog();
+</script>
 </body>
 </html>
 """
@@ -78,12 +165,29 @@ class Handler(BaseHTTPRequestHandler):
             header = CUSTOM_HEADER if CUSTOM_LOGO.is_file() else DEFAULT_HEADER
             self._send(PAGE.replace("__HEADER__", header).encode(),
                        "text/html; charset=utf-8", "no-store")
+        elif path == "/status":
+            query = parse_qs(urlsplit(self.path).query)
+            seq = query.get("seq", ["0"])[0]
+            data = monitor.snapshot()
+            data["travel"] = TRAVEL
+            data["trail"] = monitor.trail_since(query.get("epoch", [""])[0],
+                                                int(seq) if seq.isdigit() else 0)
+            self._send(json.dumps(data).encode(), "application/json", "no-store")
+        elif path == "/log":
+            self._send(json.dumps(monitor.log_lines()).encode(), "application/json", "no-store")
         elif path == "/logo.svg":
             logo = CUSTOM_LOGO if CUSTOM_LOGO.is_file() else HERE / "logo.svg"
             self._send(logo.read_bytes(), "image/svg+xml", "no-cache")
         elif path in ASSETS:
             name, content_type = ASSETS[path]
-            self._send((HERE / name).read_bytes(), content_type, "max-age=86400")
+            self._send((HERE / name).read_bytes(), content_type, "no-cache")
+        else:
+            self.send_error(404)
+
+    def do_POST(self):
+        if self.path == "/clear":
+            monitor.clear_trail()  # the display only; nothing goes to the machine
+            self._send(b"", "text/plain", "no-store")
         else:
             self.send_error(404)
 
@@ -100,4 +204,5 @@ class Handler(BaseHTTPRequestHandler):
 
 
 if __name__ == "__main__":
+    monitor.start()
     ThreadingHTTPServer(("0.0.0.0", PORT), Handler).serve_forever()

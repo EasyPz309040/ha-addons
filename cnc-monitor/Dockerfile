@@ -8,7 +8,7 @@ FROM $BUILD_FROM
 # Sourced by the Supervisor from config.yaml "version:".
 ARG BUILD_VERSION
 
-RUN apk add --no-cache python3
+RUN apk add --no-cache python3 py3-paho-mqtt
 
 LABEL io.hass.version="${BUILD_VERSION}" \
       io.hass.type="addon" \
@@ -16,6 +16,8 @@ LABEL io.hass.version="${BUILD_VERSION}" \
 
 COPY run.sh /run.sh
 COPY ui.py /usr/bin/ui.py
+COPY monitor.py /usr/bin/monitor.py
+COPY view.js /usr/bin/view.js
 COPY logo.svg /usr/bin/logo.svg
 COPY osifont-lgpl3fe.woff /usr/bin/osifont-lgpl3fe.woff
 RUN chmod a+x /run.sh /usr/bin/ui.py

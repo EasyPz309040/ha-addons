@@ -1,0 +1,133 @@
+"""Read-only MQTT subscriber that keeps the latest machine status.
+
+It never publishes, so the panel cannot control the machine.
+"""
+import json
+import os
+import threading
+import time
+
+ONLINE_TOPIC = "cnc/online"
+STATUS_TOPIC = "cnc/status"
+LOG_TOPIC = "cnc/log"
+LOG_MAX = 200
+STALE_S = 15  # the publisher repeats the status at least every 5 s
+
+_lock = threading.Lock()
+_broker = "not configured"  # then: connecting, connected, refused
+_online = False
+_status = {}
+_received = 0.0
+_log = []
+
+# Where the tool has been, for the 3D view. None marks a break in the line.
+TRAIL_MAX = 20000
+_trail = []
+_first = 0  # sequence number of _trail[0]
+_epoch = time.time_ns()  # changes on restart and on clear
+
+
+def _add_point(point):
+    global _first
+    if _trail[-1:] == [point] or (point is None and not _trail):
+        return
+    _trail.append(point)
+    if len(_trail) > TRAIL_MAX:
+        del _trail[0]
+        _first += 1
+
+
+def clear_trail():
+    global _first, _epoch
+    with _lock:
+        _trail.clear()
+        _first, _epoch = 0, time.time_ns()
+
+
+def trail_since(epoch, seq):
+    """Points the page does not have yet. reset means: drop what it has."""
+    with _lock:
+        reset = epoch != str(_epoch)
+        start = 0 if reset else max(seq - _first, 0)
+        return {"epoch": str(_epoch), "seq": _first + len(_trail),
+                "reset": reset, "points": _trail[start:]}
+
+
+def handle(topic, payload):
+    global _online, _status, _received, _log
+    with _lock:
+        if topic == ONLINE_TOPIC:
+            _online = payload == b"online"
+            if not _online:
+                _add_point(None)
+        elif topic == LOG_TOPIC:
+            try:
+                lines = json.loads(payload)["lines"]
+            except (ValueError, TypeError, KeyError):
+                return
+            if isinstance(lines, list):
+                _log = [str(line) for line in lines[-LOG_MAX:]]
+        elif topic == STATUS_TOPIC:
+            try:
+                data = json.loads(payload)
+            except ValueError:
+                return
+            if isinstance(data, dict):
+                if time.monotonic() - _received >= STALE_S:
+                    _add_point(None)
+                _status, _received = data, time.monotonic()
+                point = [data.get(axis) for axis in "xyz"]
+                if all(isinstance(v, (int, float)) for v in point):
+                    _add_point(point)
+
+
+def snapshot():
+    """What the page shows. Values are only given while they are current."""
+    with _lock:
+        live = (_broker == "connected" and _online
+                and time.monotonic() - _received < STALE_S)
+        return {"broker": _broker, "online": live, "status": _status if live else {}}
+
+
+def log_lines():
+    """The last lines published, also while the machine is offline."""
+    with _lock:
+        return list(_log)
+
+
+def _set_broker(state):
+    global _broker
+    with _lock:
+        _broker = state
+
+
+def start():
+    host = os.environ.get("MQTT_HOST")
+    if not host:
+        return
+    import paho.mqtt.client as mqtt
+
+    def on_connect(client, userdata, flags, reason, properties):
+        if reason.is_failure:
+            print(f"MQTT broker refused the connection: {reason}", flush=True)
+            _set_broker("refused")
+            return
+        print("Connected to the MQTT broker", flush=True)
+        _set_broker("connected")
+        client.subscribe([(ONLINE_TOPIC, 0), (STATUS_TOPIC, 0), (LOG_TOPIC, 0)])
+
+    def on_disconnect(client, userdata, flags, reason, properties):
+        if not reason.is_failure:
+            return
+        print(f"Lost the MQTT broker: {reason}", flush=True)
+        _set_broker("connecting")
+
+    client = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2)
+    client.on_connect = on_connect
+    client.on_disconnect = on_disconnect
+    client.on_message = lambda c, u, m: handle(m.topic, m.payload)
+    if os.environ.get("MQTT_USER"):
+        client.username_pw_set(os.environ["MQTT_USER"], os.environ.get("MQTT_PASS"))
+    _set_broker("connecting")
+    client.connect_async(host, int(os.environ.get("MQTT_PORT") or 1883))
+    client.loop_start()  # retries until the broker is reachable

@@ -1,5 +1,5 @@
 name: "EasyPz CNC Monitor"
-version: "0.1.1"
+version: "0.2.0"
 slug: "cnc-monitor"
 description: "A panel for watching the status of a CNC machine."
 url: "https://github.com/EasyPz309040/ha-addons/tree/main/cnc-monitor"
@@ -15,5 +15,14 @@ boot: auto
 init: false
 map:
   - share:ro
+services:
+  - mqtt:want
 options: {}
-schema: {}
+schema:
+  mqtt_host: str?
+  mqtt_port: port?
+  mqtt_user: str?
+  mqtt_password: password?
+  x_travel: int(1,)?
+  y_travel: int(1,)?
+  z_travel: int(1,)?
