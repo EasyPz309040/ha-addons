@@ -136,6 +136,7 @@ shutdown.onclick = async () => {
       show("answer", "No answer from the machine.");
   }, 10000);
 };
+let answered = false;  // the text beside the button came from the machine
 function show(id, text) { document.getElementById(id).textContent = text ?? "–"; }
 async function refresh() {
   try {
@@ -146,6 +147,8 @@ async function refresh() {
     // Stays usable while LinuxCNC is closed: the Pi may still be on.
     shutdown.disabled = d.broker !== "connected";
     if (d.result) show("answer", d.result.message || (d.result.ok ? "Shutting down." : "Refused."));
+    else if (answered) show("answer", "");
+    answered = Boolean(d.result);
     show("state", STATES[s.state]);
     show("interp", INTERP[s.interp]);
     for (const axis of ["x", "y", "z"])

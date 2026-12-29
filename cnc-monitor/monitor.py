@@ -14,6 +14,7 @@ LOG_TOPIC = "cnc/log"
 LOG_MAX = 200
 COMMAND_TOPIC = "cnc/command"
 RESULT_TOPIC = "cnc/command_result"
+RESULT_S = 30  # how long the answer to a shutdown request is shown
 STALE_S = 15  # the publisher repeats the status at least every 5 s
 
 _lock = threading.Lock()
@@ -24,6 +25,7 @@ _received = 0.0
 _log = []
 _client = None
 _result = None  # the machine's answer to the last shutdown request
+_result_at = 0.0
 _limits = None  # [[min, max] for X, Y, Z], as the machine reports them
 
 # Where the tool has been, for the 3D view. None marks a break in the line.
@@ -72,9 +74,11 @@ def limits():
 
 
 def handle(topic, payload):
-    global _online, _status, _received, _log, _limits, _result
+    global _online, _status, _received, _log, _limits, _result, _result_at
     with _lock:
         if topic == ONLINE_TOPIC:
+            if payload == b"online" and not _online:
+                _result = None  # it is back: the last answer no longer applies
             _online = payload == b"online"
             if not _online:
                 _add_point(None)
@@ -82,6 +86,7 @@ def handle(topic, payload):
             try:
                 data = json.loads(payload)
                 _result = {"ok": bool(data["ok"]), "message": str(data.get("message", ""))[:200]}
+                _result_at = time.monotonic()
             except (ValueError, TypeError, KeyError):
                 return
         elif topic == LOG_TOPIC:
@@ -113,7 +118,7 @@ def snapshot():
         live = (_broker == "connected" and _online
                 and time.monotonic() - _received < STALE_S)
         return {"broker": _broker, "online": live, "status": _status if live else {},
-                "result": _result}
+                "result": _result if time.monotonic() - _result_at < RESULT_S else None}
 
 
 def log_lines():
