@@ -6,7 +6,7 @@ It shows whether the machine is online, its state, whether a program is running 
 
 ## 3D view
 
-The panel draws the travel box, the tool and a trail of where it has been. Drag to rotate and scroll to zoom. Positions are machine coordinates, with X and Y from 0 upwards and Z from 0 downwards. It shows the path travelled, not a preview of the program. The add-on keeps the last 20,000 points until it restarts or you choose **Clear trail**.
+The panel draws the travel box with its size on each axis, the tool and a trail of where it has been. Drag to rotate and scroll to zoom. Positions are machine coordinates. The box comes from the axis limits the machine reports; until it does, from the travel options. It shows the path travelled, not a preview of the program. The add-on keeps the last 20,000 points until it restarts or you choose **Clear trail**.
 
 ## Log
 
@@ -31,6 +31,8 @@ The panel reads two retained topics that a publisher on the machine must provide
 
 A publisher may also send `cnc/log`, retained: `{"lines": ["oldest", "newest"]}`.
 
+`cnc/status` may also carry `"limits": [[min, max], [min, max], [min, max]]` for X, Y and Z, in mm.
+
 `state` is `estop`, `estop_reset`, `off` or `on`; `interp` is `idle`, `reading`, `paused` or `waiting`.
 
 ## Options
@@ -43,4 +45,4 @@ With the Mosquitto broker add-on, leave all options empty: Home Assistant suppli
 | `mqtt_port` | Broker port, default 1883 |
 | `mqtt_user` | Broker user |
 | `mqtt_password` | Broker password |
-| `x_travel`, `y_travel`, `z_travel` | Size of your machine's travel in mm for the 3D view (default 300, 300, 100) |
+| `x_travel`, `y_travel`, `z_travel` | Travel in mm for the 3D view, used only if the machine reports no limits (default 300, 300, 100) |

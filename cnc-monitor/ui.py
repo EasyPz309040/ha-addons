@@ -14,7 +14,7 @@ from urllib.parse import parse_qs, urlsplit
 import monitor
 
 PORT = int(os.environ.get("INGRESS_PORT", "8099"))
-# Size of the box drawn in the 3D view, in mm.
+# Box for the 3D view until the machine reports its limits, in mm.
 TRAVEL = [float(os.environ.get(f"TRAVEL_{a}") or d) for a, d in (("X", 300), ("Y", 300), ("Z", 100))]
 HERE = Path(__file__).parent
 # The installer's own logo, used instead of the bundled one when present.
@@ -117,7 +117,7 @@ async function refresh() {
       show(axis, typeof s[axis] === "number" ? s[axis].toFixed(2) : null);
     const t = d.trail, at = [s.x, s.y, s.z];
     ({epoch, seq} = t);
-    view.update(d.travel, t.points, t.reset, at.every(v => typeof v === "number") ? at : null);
+    view.update(d.limits, t.points, t.reset, at.every(v => typeof v === "number") ? at : null);
   } catch (e) {
     show("summary", "Cannot reach the add-on");
     for (const id of ["state", "interp", "x", "y", "z"]) show(id, null);
@@ -169,7 +169,8 @@ class Handler(BaseHTTPRequestHandler):
             query = parse_qs(urlsplit(self.path).query)
             seq = query.get("seq", ["0"])[0]
             data = monitor.snapshot()
-            data["travel"] = TRAVEL
+            x, y, z = TRAVEL  # X and Y from 0 upwards, Z from 0 downwards
+            data["limits"] = monitor.limits() or [[0, x], [0, y], [-z, 0]]
             data["trail"] = monitor.trail_since(query.get("epoch", [""])[0],
                                                 int(seq) if seq.isdigit() else 0)
             self._send(json.dumps(data).encode(), "application/json", "no-store")

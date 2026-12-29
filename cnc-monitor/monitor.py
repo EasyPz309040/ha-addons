@@ -19,6 +19,7 @@ _online = False
 _status = {}
 _received = 0.0
 _log = []
+_limits = None  # [[min, max] for X, Y, Z], as the machine reports them
 
 # Where the tool has been, for the 3D view. None marks a break in the line.
 TRAIL_MAX = 20000
@@ -53,8 +54,20 @@ def trail_since(epoch, seq):
                 "reset": reset, "points": _trail[start:]}
 
 
+def _valid_limits(value):
+    return (isinstance(value, list) and len(value) == 3
+            and all(isinstance(r, list) and len(r) == 2
+                    and all(isinstance(v, (int, float)) for v in r)
+                    and r[0] < r[1] for r in value))
+
+
+def limits():
+    with _lock:
+        return _limits
+
+
 def handle(topic, payload):
-    global _online, _status, _received, _log
+    global _online, _status, _received, _log, _limits
     with _lock:
         if topic == ONLINE_TOPIC:
             _online = payload == b"online"
@@ -76,6 +89,8 @@ def handle(topic, payload):
                 if time.monotonic() - _received >= STALE_S:
                     _add_point(None)
                 _status, _received = data, time.monotonic()
+                if _valid_limits(data.get("limits")):
+                    _limits = data["limits"]  # kept while offline
                 point = [data.get(axis) for axis in "xyz"]
                 if all(isinstance(v, (int, float)) for v in point):
                     _add_point(point)

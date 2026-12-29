@@ -5,7 +5,7 @@ const VIEWS = {iso: [-0.6, 0.6], top: [0, Math.PI / 2], front: [0, 0], side: [-M
 function createView(canvas) {
   const ctx = canvas.getContext("2d");
   let [yaw, pitch] = VIEWS.iso, zoom = 1, drag = null;
-  let travel = [300, 300, 100], trail = [], tool = null;
+  let limits = [[0, 300], [0, 300], [-100, 0]], trail = [], tool = null;
 
   function draw() {
     const w = canvas.clientWidth, h = canvas.clientHeight, dpr = window.devicePixelRatio || 1;
@@ -15,8 +15,9 @@ function createView(canvas) {
     const css = getComputedStyle(document.documentElement);
     const colour = name => css.getPropertyValue(name).trim();
 
-    // X and Y run from 0 upwards, Z from 0 downwards.
-    const [tx, ty, tz] = travel, mid = [tx / 2, ty / 2, -tz / 2];
+    const [[x0, x1], [y0, y1], [z0, z1]] = limits;
+    const tx = x1 - x0, ty = y1 - y0, tz = z1 - z0;
+    const mid = [(x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2];
     const scale = zoom * 0.85 * Math.min(w, h) / Math.hypot(tx, ty, tz);
     const project = p => {
       const x = p[0] - mid[0], y = p[1] - mid[1], z = p[2] - mid[2];
@@ -39,11 +40,11 @@ function createView(canvas) {
       ctx.stroke();
     };
 
-    const rect = z => [[0, 0, z], [tx, 0, z], [tx, ty, z], [0, ty, z], [0, 0, z]];
-    line(rect(0), colour("--muted"), 1, [4, 4]);
-    line(rect(-tz), colour("--muted"), 1, [4, 4]);
-    for (const [x, y] of [[0, 0], [tx, 0], [tx, ty], [0, ty]])
-      line([[x, y, 0], [x, y, -tz]], colour("--muted"), 1, [4, 4]);
+    const rect = z => [[x0, y0, z], [x1, y0, z], [x1, y1, z], [x0, y1, z], [x0, y0, z]];
+    line(rect(z1), colour("--muted"), 1, [4, 4]);
+    line(rect(z0), colour("--muted"), 1, [4, 4]);
+    for (const [x, y] of [[x0, y0], [x1, y0], [x1, y1], [x0, y1]])
+      line([[x, y, z1], [x, y, z0]], colour("--muted"), 1, [4, 4]);
 
     const length = Math.min(tx, ty) / 4;
     ctx.font = "bold 13px system-ui, sans-serif";
@@ -55,11 +56,26 @@ function createView(canvas) {
         ctx.fillText(name, sx + 4, sy - 4);
       });
 
+    // The size of each axis, written beside one edge of the box.
+    ctx.font = "12px system-ui, sans-serif";
+    ctx.fillStyle = colour("--text");
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    const [cx, cy] = project(mid);
+    for (const [text, at] of [[`X ${tx} mm`, [mid[0], y0, z0]], [`Y ${ty} mm`, [x1, mid[1], z0]],
+                              [`Z ${tz} mm`, [x0, y0, mid[2]]]]) {
+      const [sx, sy] = project(at), away = Math.hypot(sx - cx, sy - cy);
+      if (away < 1) continue;  // this axis points straight at the viewer
+      ctx.fillText(text, sx + (sx - cx) / away * 34, sy + (sy - cy) / away * 16);
+    }
+    ctx.textAlign = "start";
+    ctx.textBaseline = "alphabetic";
+
     line(trail, "#38bdf8", 2);
 
     if (tool) {
       const [x, y, z] = tool, r = length / 8, top = z + length / 2;
-      line([[x, y, -tz], [x, y, z]], "#f59e0b", 1, [2, 4]);  // drop line to the floor
+      line([[x, y, z0], [x, y, z]], "#f59e0b", 1, [2, 4]);  // drop line to the floor
       const ring = Array.from({length: 17}, (_, i) =>
         [x + r * Math.cos(i * Math.PI / 8), y + r * Math.sin(i * Math.PI / 8), top]);
       line(ring, "#f59e0b", 2);
@@ -88,8 +104,8 @@ function createView(canvas) {
   window.addEventListener("resize", draw);
 
   return {
-    update(newTravel, points, reset, position) {
-      travel = newTravel;
+    update(newLimits, points, reset, position) {
+      limits = newLimits;
       if (reset) trail = [];
       for (const p of points) trail.push(p);
       if (trail.length > 20000) trail.splice(0, trail.length - 20000);
