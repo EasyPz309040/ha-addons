@@ -2,11 +2,17 @@
 
 CNC Monitor is a Home Assistant panel for watching the status of a CNC machine.
 
-It shows whether the machine is online, its state, whether a program is running or paused, and the X, Y and Z positions. It only reads: it cannot control the machine, and it is not a safety signal.
+It shows whether the machine is online, its state, whether a program is running or paused, and the X, Y and Z positions. It cannot move the machine, and it is not a safety signal. Its one command is **Shut down Pi**.
 
 ## 3D view
 
 The panel draws the travel box with its size on each axis, the tool and a trail of where it has been. Drag to rotate and scroll to zoom. Positions are machine coordinates. The box comes from the axis limits the machine reports; until it does, from the travel options. It shows the path travelled, not a preview of the program. The add-on keeps the last 20,000 points until it restarts or you choose **Clear trail**.
+
+## Shut down
+
+**Shut down Pi** asks the machine's computer to power off, after a confirmation. The publisher decides: it refuses while a program is running or the machine is moving, and its answer is shown beside the button. It can only be started again at the machine.
+
+The add-on publishes `shutdown` to `cnc/command` (not retained) and reads the answer from `cnc/command_result` as `{"ok": true, "message": "..."}`. A publisher must ignore retained commands. Anyone with access to your MQTT broker can send this command.
 
 ## Log
 
@@ -18,7 +24,7 @@ Add this repository in the add-on store, install **EasyPz CNC Monitor**, start i
 
 ## Your own logo
 
-Save an SVG file as `/share/cnc-monitor/logo.svg` on Home Assistant, for example with the Samba share add-on, then reload the panel. It replaces the bundled logo at the top of the page; delete the file to go back. No restart is needed. The add-on store image does not change.
+Save an SVG file as `/share/cnc-monitor/logo.svg` on Home Assistant, for example with the Samba share add-on, then reload the panel. It replaces the bundled logo at the top right of the 3D view; delete the file to go back. No restart is needed. The add-on store image does not change.
 
 ## MQTT
 

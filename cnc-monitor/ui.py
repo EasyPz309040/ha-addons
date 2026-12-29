@@ -14,6 +14,8 @@ from urllib.parse import parse_qs, urlsplit
 import monitor
 
 PORT = int(os.environ.get("INGRESS_PORT", "8099"))
+# Home Assistant's ingress proxy. Shutdown requests are taken from nowhere else.
+INGRESS_PEER = "172.30.32.2"
 # Box for the 3D view until the machine reports its limits, in mm.
 TRAVEL = [float(os.environ.get(f"TRAVEL_{a}") or d) for a, d in (("X", 300), ("Y", 300), ("Z", 100))]
 HERE = Path(__file__).parent
@@ -41,14 +43,13 @@ PAGE = """<!DOCTYPE html>
 }
 body { margin: 0; padding: 16px; background: var(--bg); color: var(--text);
        font-family: system-ui, -apple-system, "Segoe UI", sans-serif; }
-header { display: flex; align-items: center; gap: 16px; margin-bottom: 16px; }
-header img { width: 72px; height: 72px; }
-header.banner img { width: auto; height: 96px; max-width: 70%; }
-h1 { margin: 0; font-family: 'osifont', system-ui, sans-serif; font-size: 1.8rem; }
+h1 { margin: 0 0 8px; font-family: 'osifont', system-ui, sans-serif; font-size: 1.6rem; }
+.toolbar { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; }
+.toolbar img { height: 72px; max-width: 45%; object-fit: contain; object-position: right top; }
 /* Status and log on the left, the 3D view takes the rest; one column when narrow. */
 main { display: grid; gap: 16px; grid-template-columns: minmax(320px, 440px) minmax(0, 1fr);
        grid-template-rows: auto 1fr; grid-template-areas: "status position" "log position";
-       min-height: calc(100vh - 144px); }
+       min-height: calc(100vh - 32px); }
 @media (max-width: 900px) {
   main { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto;
          grid-template-areas: "status" "position" "log"; min-height: 0; }
@@ -59,11 +60,17 @@ section { background: var(--card); border: 1px solid var(--line); border-radius:
 #log-card { grid-area: log; display: flex; flex-direction: column; min-height: 200px; }
 h2 { margin: 0 0 6px; font-size: 1rem; }
 p { margin: 0; color: var(--muted); }
-#summary { font-size: 1.3rem; color: var(--text); }
+/* The same status dot as Trade Analyst. */
+#summary { color: var(--text); display: flex; align-items: center; gap: 6px; }
+#summary::before { content: ""; width: 8px; height: 8px; flex-shrink: 0; border-radius: 50%; background: #e53935; }
+#summary.online::before { background: #43a047; }
 dl { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; margin: 16px 0; }
 dt { color: var(--muted); font-size: 0.85rem; }
 dd { margin: 0; font-size: 1.5rem; font-variant-numeric: tabular-nums; }
 small { color: var(--muted); }
+#shutdown { margin: 16px 12px 0 0; border: 0; border-radius: 999px; padding: 8px 18px;
+            background: #e53935; color: #fff; font-weight: 700; }
+#shutdown:disabled { opacity: 0.4; cursor: default; }
 canvas { display: block; flex: 1 1 0; width: 100%; min-height: 420px; touch-action: none; cursor: grab; }
 /* A zero basis, so a long log scrolls instead of stretching the page. */
 pre { flex: 1 1 0; min-height: 0; overflow: auto; margin: 0; font-size: 0.8rem; white-space: pre-wrap; }
@@ -73,10 +80,9 @@ button { margin: 0 6px 8px 0; padding: 4px 12px; border: 1px solid var(--line); 
 </style>
 </head>
 <body>
-__HEADER__
 <main>
   <section id="status-card">
-    <h2>Machine status</h2>
+    <h1>CNC Monitor</h1>
     <p id="summary">Loading…</p>
     <dl>
       <div><dt>State</dt><dd id="state">–</dd></div>
@@ -88,13 +94,17 @@ __HEADER__
     </dl>
     <small>Positions are machine coordinates and mean something only after homing.
     This is a display, not a safety signal.</small>
+    <div><button id="shutdown" disabled>Shut down Pi</button><small id="answer"></small></div>
   </section>
   <section id="position-card">
-    <h2>Position</h2>
-    <div>
-      <button data-view="iso">3D</button><button data-view="top">Top</button>
-      <button data-view="front">Front</button><button data-view="side">Side</button>
-      <button id="clear">Clear trail</button>
+    <div class="toolbar">
+      <div>
+        <h2>Position</h2>
+        <button data-view="iso">3D</button><button data-view="top">Top</button>
+        <button data-view="front">Front</button><button data-view="side">Side</button>
+        <button id="clear">Clear trail</button>
+      </div>
+      <img src="./logo.svg?v=__LOGO__" alt="Logo">
     </div>
     <canvas id="view"></canvas>
     <small>Drag to rotate, scroll to zoom.</small>
@@ -114,12 +124,28 @@ const view = createView(document.getElementById("view"));
 for (const b of document.querySelectorAll("[data-view]")) b.onclick = () => view.look(b.dataset.view);
 document.getElementById("clear").onclick = () => fetch("./clear", {method: "POST"});
 let epoch = "", seq = 0;
+const shutdown = document.getElementById("shutdown");
+shutdown.onclick = async () => {
+  if (!confirm("Shut down the machine's Pi?\\n\\nIt can only be started again at the machine.")) return;
+  show("answer", "Sending…");
+  const sent = await fetch("./shutdown", {method: "POST", headers: {"X-Requested-With": "cnc-monitor"}})
+    .then(r => r.ok, () => false);
+  show("answer", sent ? "Sent. Waiting for the machine…" : "Could not send the request.");
+  if (sent) setTimeout(() => {
+    if (document.getElementById("answer").textContent.startsWith("Sent"))
+      show("answer", "No answer from the machine.");
+  }, 10000);
+};
 function show(id, text) { document.getElementById(id).textContent = text ?? "–"; }
 async function refresh() {
   try {
     const d = await (await fetch(`./status?epoch=${epoch}&seq=${seq}`, {cache: "no-store"})).json();
     const s = d.status;
     show("summary", BROKER[d.broker] ?? (d.online ? "Machine online" : "Machine offline"));
+    document.getElementById("summary").classList.toggle("online", d.broker === "connected" && d.online);
+    // Stays usable while LinuxCNC is closed: the Pi may still be on.
+    shutdown.disabled = d.broker !== "connected";
+    if (d.result) show("answer", d.result.message || (d.result.ok ? "Shutting down." : "Refused."));
     show("state", STATES[s.state]);
     show("interp", INTERP[s.interp]);
     for (const axis of ["x", "y", "z"])
@@ -129,6 +155,8 @@ async function refresh() {
     view.update(d.limits, t.points, t.reset, at.every(v => typeof v === "number") ? at : null);
   } catch (e) {
     show("summary", "Cannot reach the add-on");
+    document.getElementById("summary").classList.remove("online");
+    shutdown.disabled = true;
     for (const id of ["state", "interp", "x", "y", "z"]) show(id, null);
   }
   setTimeout(refresh, 500);
@@ -155,28 +183,14 @@ refreshLog();
 """
 
 
-DEFAULT_HEADER = """  <header>
-    <img src="./logo.svg?v=__LOGO__" alt="EasyPz CNC Monitor logo">
-    <h1>EasyPz CNC Monitor</h1>
-  </header>"""
-
-# A custom logo is usually wide and carries its own name, so it gets a banner.
-CUSTOM_HEADER = """  <header class="banner">
-    <img src="./logo.svg?v=__LOGO__" alt="Logo">
-    <h1>CNC Monitor</h1>
-  </header>"""
-
-
 class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         path = self.path.split("?")[0]
         if path == "/":
-            custom = CUSTOM_LOGO.is_file()
-            header = CUSTOM_HEADER if custom else DEFAULT_HEADER
             # A new address for each file, so a browser cannot show an old logo.
-            logo = CUSTOM_LOGO if custom else HERE / "logo.svg"
-            header = header.replace("__LOGO__", str(logo.stat().st_mtime_ns))
-            self._send(PAGE.replace("__HEADER__", header).encode(),
+            logo = CUSTOM_LOGO if CUSTOM_LOGO.is_file() else HERE / "logo.svg"
+            version = str(logo.stat().st_mtime_ns)
+            self._send(PAGE.replace("__LOGO__", version).encode(),
                        "text/html; charset=utf-8", "no-store")
         elif path == "/status":
             query = parse_qs(urlsplit(self.path).query)
@@ -202,6 +216,15 @@ class Handler(BaseHTTPRequestHandler):
         if self.path == "/clear":
             monitor.clear_trail()  # the display only; nothing goes to the machine
             self._send(b"", "text/plain", "no-store")
+        elif self.path == "/shutdown":
+            # The header cannot be set by another site's form.
+            if (self.client_address[0] != INGRESS_PEER
+                    or self.headers.get("X-Requested-With") != "cnc-monitor"):
+                self.send_error(403)
+            elif monitor.request_shutdown():
+                self._send(b"", "text/plain", "no-store")
+            else:
+                self.send_error(503)
         else:
             self.send_error(404)
 

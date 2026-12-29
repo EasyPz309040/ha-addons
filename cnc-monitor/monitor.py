@@ -1,6 +1,7 @@
-"""Read-only MQTT subscriber that keeps the latest machine status.
+"""MQTT client that keeps the latest machine status.
 
-It never publishes, so the panel cannot control the machine.
+The only thing it ever publishes is a shutdown request for the machine's
+computer; the machine decides whether to obey. Nothing can move the machine.
 """
 import json
 import os
@@ -11,6 +12,8 @@ ONLINE_TOPIC = "cnc/online"
 STATUS_TOPIC = "cnc/status"
 LOG_TOPIC = "cnc/log"
 LOG_MAX = 200
+COMMAND_TOPIC = "cnc/command"
+RESULT_TOPIC = "cnc/command_result"
 STALE_S = 15  # the publisher repeats the status at least every 5 s
 
 _lock = threading.Lock()
@@ -19,6 +22,8 @@ _online = False
 _status = {}
 _received = 0.0
 _log = []
+_client = None
+_result = None  # the machine's answer to the last shutdown request
 _limits = None  # [[min, max] for X, Y, Z], as the machine reports them
 
 # Where the tool has been, for the 3D view. None marks a break in the line.
@@ -67,12 +72,18 @@ def limits():
 
 
 def handle(topic, payload):
-    global _online, _status, _received, _log, _limits
+    global _online, _status, _received, _log, _limits, _result
     with _lock:
         if topic == ONLINE_TOPIC:
             _online = payload == b"online"
             if not _online:
                 _add_point(None)
+        elif topic == RESULT_TOPIC:
+            try:
+                data = json.loads(payload)
+                _result = {"ok": bool(data["ok"]), "message": str(data.get("message", ""))[:200]}
+            except (ValueError, TypeError, KeyError):
+                return
         elif topic == LOG_TOPIC:
             try:
                 lines = json.loads(payload)["lines"]
@@ -101,13 +112,27 @@ def snapshot():
     with _lock:
         live = (_broker == "connected" and _online
                 and time.monotonic() - _received < STALE_S)
-        return {"broker": _broker, "online": live, "status": _status if live else {}}
+        return {"broker": _broker, "online": live, "status": _status if live else {},
+                "result": _result}
 
 
 def log_lines():
     """The last lines published, also while the machine is offline."""
     with _lock:
         return list(_log)
+
+
+def request_shutdown():
+    """Ask the machine to power off. False if the request could not be sent."""
+    global _result
+    with _lock:
+        # Never queued for later: a late shutdown would be a surprise.
+        if _broker != "connected":
+            return False
+        _result = None
+    # Not retained, so the broker cannot replay it when the machine next starts.
+    _client.publish(COMMAND_TOPIC, "shutdown", qos=1, retain=False)
+    return True
 
 
 def _set_broker(state):
@@ -117,6 +142,7 @@ def _set_broker(state):
 
 
 def start():
+    global _client
     host = os.environ.get("MQTT_HOST")
     if not host:
         return
@@ -130,7 +156,7 @@ def start():
             return
         print("Connected to the MQTT broker", flush=True)
         _set_broker("connected")
-        client.subscribe([(ONLINE_TOPIC, 0), (STATUS_TOPIC, 0), (LOG_TOPIC, 0)])
+        client.subscribe([(ONLINE_TOPIC, 0), (STATUS_TOPIC, 0), (LOG_TOPIC, 0), (RESULT_TOPIC, 0)])
 
     def on_disconnect(client, userdata, *args):
         reason = args[0] if len(args) == 1 else args[1]  # 1.x: (rc), 2.x: (flags, reason, properties)
@@ -146,6 +172,7 @@ def start():
         client = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2)
     else:
         client = mqtt.Client()
+    _client = client
     client.on_connect = on_connect
     client.on_disconnect = on_disconnect
     client.on_message = lambda c, u, m: handle(m.topic, m.payload)
