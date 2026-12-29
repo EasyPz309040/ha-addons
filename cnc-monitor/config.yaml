@@ -1,0 +1,17 @@
+name: "EasyPz CNC Monitor"
+version: "0.1.0"
+slug: "cnc-monitor"
+description: "A panel for watching the status of a CNC machine."
+url: "https://github.com/EasyPz309040/ha-addons/tree/main/cnc-monitor"
+arch:
+  - amd64
+  - aarch64
+startup: application
+ingress: true
+ingress_port: 8099
+panel_icon: mdi:robot-industrial
+panel_title: CNC Monitor
+boot: auto
+init: false
+options: {}
+schema: {}

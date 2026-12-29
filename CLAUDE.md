@@ -2,7 +2,7 @@
 
 ## Solution Summary
 
-This is the public repository for Home Assistant add-on shells. It packages two distinct features: `cluster-control`, which runs operator-configured playbooks from an external private repository, and `trade-analyst`, which consumes a separately operated backend over SignalR and HTTP. This repository does not own the private playbooks, cluster manifests, or backend analysis logic.
+This is the public repository for Home Assistant add-on shells. It packages three distinct features: `cluster-control`, which runs operator-configured playbooks from an external private repository; `trade-analyst`, which consumes a separately operated backend over SignalR and HTTP; and `cnc-monitor`, a panel for a CNC machine's status. This repository does not own the private playbooks, cluster manifests, or backend analysis logic.
 
 ## Agent Requirements
 
@@ -19,6 +19,7 @@ This is the public repository for Home Assistant add-on shells. It packages two 
 ha-addons/
   cluster-control/       public shell for operator-configured private playbooks
   trade-analyst/          thin configured SignalR/HTTP backend client
+  cnc-monitor/            CNC machine status panel (scaffold)
   README.md              installation and repository overview
 ```
 
