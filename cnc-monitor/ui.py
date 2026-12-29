@@ -11,11 +11,12 @@ from pathlib import Path
 
 PORT = int(os.environ.get("INGRESS_PORT", "8099"))
 HERE = Path(__file__).parent
+# The installer's own logo, used instead of the bundled one when present.
+CUSTOM_LOGO = Path("/share/cnc-monitor/logo.svg")
 
 # Served from their own routes. osifont is LGPL v3 with font exception:
 # https://github.com/hikikomori82/osifont
 ASSETS = {
-    "/logo.svg": ("logo.svg", "image/svg+xml"),
     "/font.woff": ("osifont-lgpl3fe.woff", "font/woff"),
 }
 
@@ -36,6 +37,9 @@ body { margin: 0; padding: 24px 16px; background: var(--bg); color: var(--text);
 main { max-width: 640px; margin: 0 auto; }
 header { display: flex; align-items: center; gap: 16px; margin-bottom: 20px; }
 header img { width: 72px; height: 72px; }
+header.banner { display: block; text-align: center; }
+header.banner img { width: 100%; max-width: 480px; height: auto; }
+header.banner h1 { margin-top: 8px; font-size: 1.2rem; color: var(--muted); }
 h1 { margin: 0; font-family: 'osifont', system-ui, sans-serif; font-size: 1.8rem; }
 section { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 16px; }
 h2 { margin: 0 0 6px; font-size: 1rem; }
@@ -44,10 +48,7 @@ p { margin: 0; color: var(--muted); }
 </head>
 <body>
 <main>
-  <header>
-    <img src="./logo.svg" alt="EasyPz CNC Monitor logo">
-    <h1>EasyPz CNC Monitor</h1>
-  </header>
+__HEADER__
   <section>
     <h2>Machine status</h2>
     <p>Not connected yet. Live status arrives in a later version.</p>
@@ -58,11 +59,28 @@ p { margin: 0; color: var(--muted); }
 """
 
 
+DEFAULT_HEADER = """  <header>
+    <img src="./logo.svg" alt="EasyPz CNC Monitor logo">
+    <h1>EasyPz CNC Monitor</h1>
+  </header>"""
+
+# A custom logo is usually wide and carries its own name, so it gets a banner.
+CUSTOM_HEADER = """  <header class="banner">
+    <img src="./logo.svg" alt="Logo">
+    <h1>CNC Monitor</h1>
+  </header>"""
+
+
 class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         path = self.path.split("?")[0]
         if path == "/":
-            self._send(PAGE.encode(), "text/html; charset=utf-8", "no-store")
+            header = CUSTOM_HEADER if CUSTOM_LOGO.is_file() else DEFAULT_HEADER
+            self._send(PAGE.replace("__HEADER__", header).encode(),
+                       "text/html; charset=utf-8", "no-store")
+        elif path == "/logo.svg":
+            logo = CUSTOM_LOGO if CUSTOM_LOGO.is_file() else HERE / "logo.svg"
+            self._send(logo.read_bytes(), "image/svg+xml", "no-cache")
         elif path in ASSETS:
             name, content_type = ASSETS[path]
             self._send((HERE / name).read_bytes(), content_type, "max-age=86400")
