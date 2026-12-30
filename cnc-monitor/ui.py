@@ -43,9 +43,9 @@ PAGE = """<!DOCTYPE html>
 }
 body { margin: 0; padding: 16px; background: var(--bg); color: var(--text);
        font-family: system-ui, -apple-system, "Segoe UI", sans-serif; }
-h1 { margin: 0 0 8px; font-family: 'osifont', system-ui, sans-serif; font-size: 1.6rem; }
-.toolbar { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; }
-.toolbar img { height: 96px; max-width: 45%; object-fit: contain; object-position: right top; }
+h1 { margin: 0; font-family: 'osifont', system-ui, sans-serif; font-size: 1.6rem; white-space: nowrap; }
+.title { display: flex; justify-content: space-between; align-items: center; gap: 16px; margin-bottom: 8px; }
+.title img { height: 80px; min-width: 0; max-width: 60%; object-fit: contain; object-position: right center; }
 /* Status and log on the left, the 3D view takes the rest; one column when narrow. */
 main { display: grid; gap: 16px; grid-template-columns: minmax(320px, 440px) minmax(0, 1fr);
        grid-template-rows: auto 1fr; grid-template-areas: "status position" "log position";
@@ -82,7 +82,10 @@ button { margin: 0 6px 8px 0; padding: 4px 12px; border: 1px solid var(--line); 
 <body>
 <main>
   <section id="status-card">
-    <h1>CNC Monitor</h1>
+    <div class="title">
+      <h1>CNC Monitor</h1>
+      <img src="./logo.svg?v=__LOGO__" alt="Logo">
+    </div>
     <p id="summary">Loading…</p>
     <dl>
       <div><dt>State</dt><dd id="state">–</dd></div>
@@ -97,14 +100,11 @@ button { margin: 0 6px 8px 0; padding: 4px 12px; border: 1px solid var(--line); 
     <div><button id="shutdown" disabled>Shut down Pi</button><small id="answer"></small></div>
   </section>
   <section id="position-card">
-    <div class="toolbar">
-      <div>
-        <h2>Position</h2>
-        <button data-view="iso">3D</button><button data-view="top">Top</button>
-        <button data-view="front">Front</button><button data-view="side">Side</button>
-        <button id="clear">Clear trail</button>
-      </div>
-      <img src="./logo.svg?v=__LOGO__" alt="Logo">
+    <h2>Position</h2>
+    <div>
+      <button data-view="iso">3D</button><button data-view="top">Top</button>
+      <button data-view="front">Front</button><button data-view="side">Side</button>
+      <button id="clear">Clear trail</button>
     </div>
     <canvas id="view"></canvas>
     <small>Drag to rotate, scroll to zoom.</small>

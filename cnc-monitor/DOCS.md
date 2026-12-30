@@ -24,7 +24,7 @@ Add this repository in the add-on store, install **EasyPz CNC Monitor**, start i
 
 ## Your own logo
 
-Save an SVG file as `/share/cnc-monitor/logo.svg` on Home Assistant, for example with the Samba share add-on, then reload the panel. It replaces the bundled logo at the top right of the 3D view; delete the file to go back. No restart is needed. The add-on store image does not change.
+Save an SVG file as `/share/cnc-monitor/logo.svg` on Home Assistant, for example with the Samba share add-on, then reload the panel. It replaces the bundled logo at the top right of the status box; delete the file to go back. No restart is needed. The add-on store image does not change.
 
 ## MQTT
 
