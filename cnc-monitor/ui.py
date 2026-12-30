@@ -9,7 +9,6 @@ import hashlib
 import json
 import os
 import re
-import secrets
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
@@ -310,11 +309,26 @@ async function openFile(name) {
   markSelected();
   showPreview();
   let result = null, note = "";
+  const size = sizes.get(name) ?? 0, pieces = [];
+  const id = Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
   try {
-    const response = await fetch(`./file?name=${encodeURIComponent(name)}`,
-      {cache: "no-store", headers: {"X-Requested-With": "cnc-monitor"}});
-    if (response.ok) result = parseGcode(await response.text());
-    else note = (await response.json()).message;
+    for (let offset = 0, done = false; !done && mine === loading && !note;) {
+      jobNote = `Loading ${name}… ${size ? Math.min(99, Math.floor(offset / size * 100)) : 0}%`;
+      showPreview();
+      const response = await fetch(`./file?${new URLSearchParams({name, id, offset})}`,
+        {cache: "no-store", headers: {"X-Requested-With": "cnc-monitor"}});
+      if (!response.ok) { note = (await response.json()).message; break; }
+      const piece = await response.arrayBuffer();
+      pieces.push(piece);
+      offset += piece.byteLength;
+      done = piece.byteLength < PIECE;  // the same size as an upload's pieces
+    }
+    if (!note && mine === loading) {
+      jobNote = `Drawing ${name}… 100%`;
+      showPreview();
+      await new Promise(resolve => setTimeout(resolve, 30));  // let it show
+      result = parseGcode(await new Blob(pieces).text());
+    }
   } catch (e) {
     note = "Cannot reach the add-on";
   }
@@ -337,11 +351,13 @@ function stamp(seconds) {
 }
 const fileSize = n => n < 1024 ? `${n} B` : n < 1048576 ? `${(n / 1024).toFixed(1)} KB` : `${(n / 1048576).toFixed(1)} MB`;
 let listed = "";
+const sizes = new Map();
 async function refreshFiles() {
   try {
     const files = await (await fetch("./files", {cache: "no-store"})).json();
     if (files && JSON.stringify(files) !== listed) {
       listed = JSON.stringify(files);
+      for (const f of files) sizes.set(f.name, f.size);
       files.sort((a, b) => b.modified - a.modified || a.name.localeCompare(b.name));  // newest first
       document.getElementById("files").replaceChildren(...files.map(f => {
         const tile = document.createElement("button");
@@ -402,30 +418,21 @@ class Handler(BaseHTTPRequestHandler):
             self.send_error(404)
 
     def _send_file(self):
-        """A G-code file from the machine, fetched a piece at a time."""
-        name = parse_qs(urlsplit(self.path).query).get("name", [""])[0]
-        data, message = bytearray(), ""
+        """One piece of a G-code file; the page asks for them in turn and shows how far it is."""
+        query = parse_qs(urlsplit(self.path).query)
+        name, read_id, offset = (query.get(key, [""])[0] for key in ("name", "id", "offset"))
         if not self._from_the_page():
             status, message = 403, "Refused"
-        elif not FILE_NAME.fullmatch(name):
+        elif not (FILE_NAME.fullmatch(name) and re.fullmatch("[a-z0-9]{1,32}", read_id) and offset.isdigit()):
             status, message = 400, "This file name cannot be previewed"
+        elif int(offset) >= PREVIEW_MAX:
+            status, message = 413, "Too large to preview (over 10 MB)"
         else:
-            status, read_id = 200, secrets.token_hex(8)
-            while True:
-                ok, piece = monitor.read_piece(read_id, name, len(data))
-                if not ok:
-                    status, message = 502, piece
-                    break
-                data += piece
-                if len(data) > PREVIEW_MAX:
-                    status, message = 413, "Too large to preview (over 10 MB)"
-                    break
-                if len(piece) < PIECE_MAX:
-                    break
-        if status == 200:
-            self._send(bytes(data), "text/plain; charset=utf-8", "no-store")
-        else:
-            self._send(json.dumps({"message": message}).encode(), "application/json", "no-store", status)
+            ok, piece = monitor.read_piece(read_id, name, int(offset))
+            if ok:
+                return self._send(piece, "application/octet-stream", "no-store")
+            status, message = 502, piece
+        self._send(json.dumps({"message": message}).encode(), "application/json", "no-store", status)
 
     def _from_the_page(self):
         # The header cannot be set by another site's form.

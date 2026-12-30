@@ -18,7 +18,7 @@ The panel lists the publisher's G-code folder. It comes from the retained topic 
 
 ## Preview a file
 
-Select a file tile to draw its tool path on the **Preview** tab: cutting moves solid, rapid moves dashed. It is placed using the machine's current work offset, and says whether it stays within the travel. It reads straight moves, arcs and drilling cycles; variables, loops, subroutines and cutter compensation are not followed, and it warns when a file uses them. Files over 10 MB are not previewed. Trust your controller's own preview before cutting.
+Select a file tile to load it, with a percentage, and draw its tool path on the **Preview** tab: cutting moves solid, rapid moves dashed. It is placed using the machine's current work offset, and says whether it stays within the travel. It reads straight moves, arcs and drilling cycles; variables, loops, subroutines and cutter compensation are not followed, and it warns when a file uses them. Files over 10 MB are not previewed. Trust your controller's own preview before cutting.
 
 The add-on publishes `{"id", "name", "offset"}` to `cnc/read` (not retained). The publisher answers on `cnc/read_result/<id>/<offset>/ok` with up to 256 KB of the file's bytes (less means the end), or on `.../error` with a message. For the offsets it adds `"offsets": {"g5x": [x, y, z], "g92": [x, y, z], "tool": [x, y, z], "rotation": degrees}` to `cnc/status`. Anyone with access to your MQTT broker can read the files.
 
