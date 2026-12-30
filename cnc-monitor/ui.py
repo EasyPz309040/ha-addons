@@ -52,7 +52,7 @@ PAGE = """<!DOCTYPE html>
 }
 body { margin: 0; padding: 16px; background: var(--bg); color: var(--text);
        font-family: system-ui, -apple-system, "Segoe UI", sans-serif; }
-h1 { margin: 0; font-family: 'osifont', system-ui, sans-serif; font-size: 1.6rem; white-space: nowrap; }
+h1 { margin: 0; font-family: 'osifont', system-ui, sans-serif; font-size: 1.25rem; white-space: nowrap; }
 .title img { display: block; width: 100%; max-height: 220px; object-fit: contain; margin-bottom: 12px; }
 .title div { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 4px 12px; }
 /* Status and files on the left, the 3D view over the log on the right; one column when narrow. */
