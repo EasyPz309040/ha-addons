@@ -98,8 +98,9 @@ dl { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; margin: 16
 dt { color: var(--muted); font-size: 0.85rem; }
 dd { margin: 0; font-size: 1.5rem; font-variant-numeric: tabular-nums; }
 small { color: var(--muted); }
-#shutdown { margin: 16px 12px 0 0; border: 1px solid var(--line); border-radius: 6px; padding: 4px 12px;
-            background: none; color: var(--muted); font-size: 0.85rem; }
+#shutdown { margin: 16px 12px 0 0; border: 1px solid color-mix(in srgb, var(--muted) 60%, transparent); border-radius: 6px; padding: 4px 12px;
+            background: none; color: var(--muted); font-size: 0.85rem;
+            display: inline-flex; align-items: center; gap: 6px; vertical-align: middle; }
 #shutdown:hover:enabled, #shutdown:focus-visible { border-color: #e53935; color: #e53935; }
 #shutdown:disabled { opacity: 0.4; cursor: default; }
 canvas { display: block; flex: 1 1 0; width: 100%; min-height: 420px; touch-action: none; cursor: grab; }
@@ -130,7 +131,10 @@ button { margin: 0 6px 8px 0; padding: 4px 12px; border: 1px solid var(--line); 
     </dl>
     <small>Positions are machine coordinates and mean something only after homing.
     This is a display, not a safety signal.</small>
-    <div><button id="shutdown" disabled>Shut down Pi</button><small id="answer"></small></div>
+    <div><button id="shutdown" disabled>
+      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"
+           stroke-linecap="round" aria-hidden="true"><path d="M12 3v9M7 6.3a8 8 0 1 0 10 0"/></svg>
+      Shut down Pi</button><small id="answer"></small></div>
   </section>
   <section id="files-card">
     <div class="head">
