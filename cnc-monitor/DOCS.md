@@ -2,11 +2,21 @@
 
 CNC Monitor is a Home Assistant panel for watching the status of a CNC machine.
 
-It shows whether the machine is online, its state, whether a program is running or paused, and the X, Y and Z positions. It cannot move the machine, and it is not a safety signal. Its one command is **Shut down Pi**.
+It shows whether the machine is online, its state, whether a program is running or paused, and the X, Y and Z positions. It cannot move the machine, and it is not a safety signal. It can upload a G-code file and shut down the machine's computer.
 
 ## 3D view
 
-The panel draws the travel box with its size on each axis, the tool and a trail of where it has been. Drag to rotate and scroll to zoom. Positions are machine coordinates. The box comes from the axis limits the machine reports; until it does, from the travel options. It shows the path travelled, not a preview of the program. The add-on keeps the last 20,000 points until it restarts or you choose **Clear trail**.
+The panel draws the travel box with its size on each axis, the tool and a trail of where it has been. Drag to rotate and scroll to zoom. The view is drawn for an operator standing at the X = 0 end: +X points away, +Y to the left and +Z up. Positions are machine coordinates. The box comes from the axis limits the machine reports; until it does, from the travel options. It shows the path travelled, not a preview of the program. The add-on keeps the last 20,000 points until it restarts or you choose **Clear trail**.
+
+## Upload G-code
+
+Choose a `.ngc`, `.nc` or `.gcode` file and select **Upload to Pi**. The publisher saves it in its G-code folder; it is never opened or run. There is no size limit beyond the machine's free space. An existing file is replaced only after you confirm. Check a program in your controller's preview before running it.
+
+The add-on publishes to `cnc/upload/<id>/<step>/<kind>` (not retained): `start` with `{"name", "size", "overwrite"}`, `piece` with up to 256 KB of the file, then `end` with `{"sha256"}`. The publisher answers every step on `cnc/upload_result` with `{"id", "seq", "ok", "exists", "message"}`. Anyone with access to your MQTT broker can upload files.
+
+## Files
+
+**Files on the Pi** lists the publisher's G-code folder. It comes from the retained topic `cnc/files`: `{"files": [{"name": "part.ngc", "size": 1234, "modified": 1700000000}]}`, with `modified` in seconds since 1970. It is a list only: the panel cannot open, change or delete files.
 
 ## Shut down
 
@@ -35,7 +45,7 @@ The panel reads two retained topics that a publisher on the machine must provide
 | `cnc/online` | `online` or `offline` |
 | `cnc/status` | JSON, for example `{"state": "on", "interp": "idle", "x": 12.5, "y": 0.0, "z": -3.25}`, sent at least every 5 seconds |
 
-A publisher may also send `cnc/log`, retained: `{"lines": ["oldest", "newest"]}`.
+A publisher may also send `cnc/log`, retained: `{"lines": ["oldest", "newest"]}`. It may add `"times": [null, 1767100000.5]`, one Unix time in seconds (or `null`) for each line, which the panel shows in front of the line.
 
 `cnc/status` may also carry `"limits": [[min, max], [min, max], [min, max]]` for X, Y and Z, in mm.
 

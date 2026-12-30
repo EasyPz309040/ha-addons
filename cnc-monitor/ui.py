@@ -5,8 +5,10 @@ Ingress means Home Assistant proxies this panel behind its own auth, so no
 port is exposed on the LAN. All paths in the page must be relative - HA
 serves it under a generated prefix that changes.
 """
+import hashlib
 import json
 import os
+import re
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
@@ -14,8 +16,11 @@ from urllib.parse import parse_qs, urlsplit
 import monitor
 
 PORT = int(os.environ.get("INGRESS_PORT", "8099"))
-# Home Assistant's ingress proxy. Shutdown requests are taken from nowhere else.
+# Home Assistant's ingress proxy. Shutdown and uploads are taken from nowhere else.
 INGRESS_PEER = "172.30.32.2"
+PIECE_MAX = 256 * 1024  # one request's worth of a file, not a limit on the file
+FILE_NAME = re.compile(r"\w[\w .()+-]{0,120}\.(ngc|nc|gcode)", re.IGNORECASE)
+_hashes = {}  # upload id -> checksum of the pieces the machine has confirmed
 # Box for the 3D view until the machine reports its limits, in mm.
 TRAVEL = [float(os.environ.get(f"TRAVEL_{a}") or d) for a, d in (("X", 300), ("Y", 300), ("Z", 100))]
 HERE = Path(__file__).parent
@@ -25,6 +30,7 @@ CUSTOM_LOGO = Path("/share/cnc-monitor/logo.svg")
 # Served from their own routes. osifont is LGPL v3 with font exception:
 # https://github.com/hikikomori82/osifont
 ASSETS = {
+    "/upload.js": ("upload.js", "text/javascript; charset=utf-8"),
     "/view.js": ("view.js", "text/javascript; charset=utf-8"),
     "/font.woff": ("osifont-lgpl3fe.woff", "font/woff"),
 }
@@ -43,20 +49,28 @@ PAGE = """<!DOCTYPE html>
 }
 body { margin: 0; padding: 16px; background: var(--bg); color: var(--text);
        font-family: system-ui, -apple-system, "Segoe UI", sans-serif; }
-h1 { margin: 0; font-family: 'osifont', system-ui, sans-serif; font-size: 1.6rem; white-space: nowrap; }
-.title { display: flex; justify-content: space-between; align-items: center; gap: 16px; margin-bottom: 8px; }
+h1 { margin: 0 0 8px; font-family: 'osifont', system-ui, sans-serif; font-size: 1.6rem; white-space: nowrap; }
+.title { display: flex; justify-content: space-between; align-items: center; gap: 16px; }
 .title img { height: 80px; min-width: 0; max-width: 60%; object-fit: contain; object-position: right center; }
 /* Status and log on the left, the 3D view takes the rest; one column when narrow. */
 main { display: grid; gap: 16px; grid-template-columns: minmax(320px, 440px) minmax(0, 1fr);
-       grid-template-rows: auto 1fr; grid-template-areas: "status position" "log position";
+       grid-template-rows: auto auto auto 1fr;
+       grid-template-areas: "status position" "upload position" "files position" "log position";
        min-height: calc(100vh - 32px); }
 @media (max-width: 900px) {
   main { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto;
-         grid-template-areas: "status" "position" "log"; min-height: 0; }
+         grid-template-areas: "status" "upload" "files" "position" "log"; min-height: 0; }
 }
 section { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 16px; }
 #status-card { grid-area: status; }
 #position-card { grid-area: position; display: flex; flex-direction: column; }
+#upload-card { grid-area: upload; }
+#upload-card input { display: block; max-width: 100%; margin-bottom: 8px; }
+#files-card { grid-area: files; }
+#files-box { max-height: 220px; overflow: auto; }
+table { width: 100%; border-collapse: collapse; font-size: 0.85rem; }
+td { padding: 3px 0; border-top: 1px solid var(--line); overflow-wrap: anywhere; }
+td + td { text-align: right; white-space: nowrap; padding-left: 12px; color: var(--muted); }
 #log-card { grid-area: log; display: flex; flex-direction: column; min-height: 200px; }
 h2 { margin: 0 0 6px; font-size: 1rem; }
 p { margin: 0; color: var(--muted); }
@@ -83,10 +97,12 @@ button { margin: 0 6px 8px 0; padding: 4px 12px; border: 1px solid var(--line); 
 <main>
   <section id="status-card">
     <div class="title">
-      <h1>CNC Monitor</h1>
+      <div>
+        <h1>CNC Monitor</h1>
+        <p id="summary">Loading…</p>
+      </div>
       <img src="./logo.svg?v=__LOGO__" alt="Logo">
     </div>
-    <p id="summary">Loading…</p>
     <dl>
       <div><dt>State</dt><dd id="state">–</dd></div>
       <div><dt>Program</dt><dd id="interp">–</dd></div>
@@ -98,6 +114,17 @@ button { margin: 0 6px 8px 0; padding: 4px 12px; border: 1px solid var(--line); 
     <small>Positions are machine coordinates and mean something only after homing.
     This is a display, not a safety signal.</small>
     <div><button id="shutdown" disabled>Shut down Pi</button><small id="answer"></small></div>
+  </section>
+  <section id="upload-card">
+    <h2>Upload G-code</h2>
+    <input type="file" id="file" accept=".ngc,.nc,.gcode">
+    <button id="upload">Upload to Pi</button>
+    <small id="upload-state">The file is saved, not run.</small>
+  </section>
+  <section id="files-card">
+    <h2>Files on the Pi</h2>
+    <div id="files-box"><table><tbody id="files"></tbody></table></div>
+    <small id="files-state">No file list received.</small>
   </section>
   <section id="position-card">
     <h2>Position</h2>
@@ -115,6 +142,7 @@ button { margin: 0 6px 8px 0; padding: 4px 12px; border: 1px solid var(--line); 
   </section>
 </main>
 <script src="./view.js"></script>
+<script src="./upload.js"></script>
 <script>
 const STATES = {estop: "E-stop", estop_reset: "E-stop reset", off: "Off", on: "On"};
 const INTERP = {idle: "Idle", reading: "Running", paused: "Paused", waiting: "Running"};
@@ -138,6 +166,18 @@ shutdown.onclick = async () => {
   }, 10000);
 };
 let answered = false;  // the text beside the button came from the machine
+document.getElementById("upload").onclick = async () => {
+  const button = document.getElementById("upload"), file = document.getElementById("file").files[0];
+  if (!file) return show("upload-state", "Choose a file first.");
+  button.disabled = true;
+  show("upload-state", "Uploading…");
+  const reply = await uploadFile(file, {
+    progress: part => show("upload-state", `Uploading… ${Math.floor(part * 100)}%`),
+    confirmOverwrite: name => confirm(`${name} is already on the Pi. Replace it?`),
+  });
+  show("upload-state", reply.message || (reply.ok ? "Saved." : "Upload failed."));
+  button.disabled = false;
+};
 function show(id, text) { document.getElementById(id).textContent = text ?? "–"; }
 async function refresh() {
   try {
@@ -169,7 +209,8 @@ async function refreshLog() {
   try {
     const lines = await (await fetch("./log", {cache: "no-store"})).json();
     const box = document.getElementById("log");
-    const text = lines.join("\\n") || "No log received.";
+    const text = lines.map(([time, line]) => time === null ? line : `${stamp(time)}  ${line}`)
+                      .join("\\n") || "No log received.";
     if (box.textContent !== text) {
       // Follow new lines unless the reader has scrolled up.
       const atEnd = box.scrollHeight - box.scrollTop - box.clientHeight < 20;
@@ -179,8 +220,32 @@ async function refreshLog() {
   } catch (e) {}
   setTimeout(refreshLog, 5000);
 }
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+const two = n => String(n).padStart(2, "0");
+function stamp(seconds) {
+  const d = new Date(seconds * 1000);
+  return `${two(d.getDate())}-${MONTHS[d.getMonth()]}-${two(d.getFullYear() % 100)} ` +
+         `${two(d.getHours())}:${two(d.getMinutes())}:${two(d.getSeconds())}`;
+}
+const fileSize = n => n < 1024 ? `${n} B` : n < 1048576 ? `${(n / 1024).toFixed(1)} KB` : `${(n / 1048576).toFixed(1)} MB`;
+async function refreshFiles() {
+  try {
+    const files = await (await fetch("./files", {cache: "no-store"})).json();
+    if (files) {
+      document.getElementById("files").replaceChildren(...files.map(f => {
+        const row = document.createElement("tr");
+        for (const text of [f.name, fileSize(f.size), stamp(f.modified)])
+          row.insertCell().textContent = text;
+        return row;
+      }));
+      show("files-state", files.length ? "" : "The folder is empty.");
+    }
+  } catch (e) {}
+  setTimeout(refreshFiles, 5000);
+}
 refresh();
 refreshLog();
+refreshFiles();
 </script>
 </body>
 </html>
@@ -207,6 +272,8 @@ class Handler(BaseHTTPRequestHandler):
             self._send(json.dumps(data).encode(), "application/json", "no-store")
         elif path == "/log":
             self._send(json.dumps(monitor.log_lines()).encode(), "application/json", "no-store")
+        elif path == "/files":
+            self._send(json.dumps(monitor.files()).encode(), "application/json", "no-store")
         elif path == "/logo.svg":
             logo = CUSTOM_LOGO if CUSTOM_LOGO.is_file() else HERE / "logo.svg"
             self._send(logo.read_bytes(), "image/svg+xml", "no-cache")
@@ -216,14 +283,50 @@ class Handler(BaseHTTPRequestHandler):
         else:
             self.send_error(404)
 
+    def _from_the_page(self):
+        # The header cannot be set by another site's form.
+        return (self.client_address[0] == INGRESS_PEER
+                and self.headers.get("X-Requested-With") == "cnc-monitor")
+
+    def _upload(self):
+        query = {k: v[0] for k, v in parse_qs(urlsplit(self.path).query).items()}
+        length = int(self.headers.get("Content-Length") or 0)
+        upload_id, seq = query.get("id", ""), query.get("seq", "")
+        if not (re.fullmatch("[a-z0-9]{1,32}", upload_id) and seq.isdigit() and 0 <= length <= PIECE_MAX):
+            return self.send_error(400)
+        body, op = self.rfile.read(length), query.get("op")
+        if op == "start":
+            name, size = query.get("name", ""), query.get("size", "")
+            if not (FILE_NAME.fullmatch(name) and size.isdigit()):
+                reply = {"ok": False, "message": "Only .ngc, .nc or .gcode files, with a plain name."}
+            else:
+                _hashes[upload_id] = hashlib.sha256()
+                reply = monitor.upload_step(upload_id, int(seq), "start", json.dumps(
+                    {"name": name, "size": int(size), "overwrite": query.get("overwrite") == "1"}))
+        elif upload_id not in _hashes:
+            reply = {"ok": False, "message": "The upload was interrupted. Try again."}
+        elif op == "piece":
+            reply = monitor.upload_step(upload_id, int(seq), "piece", body)
+            if reply["ok"]:
+                _hashes[upload_id].update(body)
+        elif op == "end":
+            reply = monitor.upload_step(upload_id, int(seq), "end", json.dumps(
+                {"sha256": _hashes.pop(upload_id).hexdigest()}), timeout=120)
+        else:
+            return self.send_error(400)
+        self._send(json.dumps(reply).encode(), "application/json", "no-store")
+
     def do_POST(self):
-        if self.path == "/clear":
+        if urlsplit(self.path).path == "/upload":
+            if not self._from_the_page():
+                self.send_error(403)
+            else:
+                self._upload()
+        elif self.path == "/clear":
             monitor.clear_trail()  # the display only; nothing goes to the machine
             self._send(b"", "text/plain", "no-store")
         elif self.path == "/shutdown":
-            # The header cannot be set by another site's form.
-            if (self.client_address[0] != INGRESS_PEER
-                    or self.headers.get("X-Requested-With") != "cnc-monitor"):
+            if not self._from_the_page():
                 self.send_error(403)
             elif monitor.request_shutdown():
                 self._send(b"", "text/plain", "no-store")

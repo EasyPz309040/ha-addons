@@ -1,6 +1,9 @@
 // 3D view of the tool position: travel box, axes, tool and trail, drawn on a
 // canvas with an orthographic projection. Drag to rotate, wheel to zoom.
-const VIEWS = {iso: [-0.6, 0.6], top: [0, Math.PI / 2], front: [0, 0], side: [-Math.PI / 2, 0]};
+// The operator stands at the X = 0 end with home at the near right: +X points
+// away, +Y to the left and +Z up. "side" looks from the right.
+const FRONT = Math.PI / 2;
+const VIEWS = {iso: [FRONT - 0.6, 0.6], top: [FRONT, Math.PI / 2], front: [FRONT, 0], side: [0, 0]};
 
 function createView(canvas) {
   const ctx = canvas.getContext("2d");
@@ -62,7 +65,7 @@ function createView(canvas) {
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
     const [cx, cy] = project(mid);
-    for (const [text, at] of [[`X ${tx} mm`, [mid[0], y0, z0]], [`Y ${ty} mm`, [x1, mid[1], z0]],
+    for (const [text, at] of [[`X ${tx} mm`, [mid[0], y0, z0]], [`Y ${ty} mm`, [x0, mid[1], z0]],
                               [`Z ${tz} mm`, [x0, y0, mid[2]]]]) {
       const [sx, sy] = project(at), away = Math.hypot(sx - cx, sy - cy);
       if (away < 1) continue;  // this axis points straight at the viewer

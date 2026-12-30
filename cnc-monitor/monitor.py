@@ -1,7 +1,8 @@
 """MQTT client that keeps the latest machine status.
 
-The only thing it ever publishes is a shutdown request for the machine's
-computer; the machine decides whether to obey. Nothing can move the machine.
+It publishes two things, a shutdown request for the machine's computer and the
+pieces of an uploaded file; the machine decides whether to accept them. Nothing
+can move the machine.
 """
 import json
 import os
@@ -14,6 +15,9 @@ LOG_TOPIC = "cnc/log"
 LOG_MAX = 200
 COMMAND_TOPIC = "cnc/command"
 RESULT_TOPIC = "cnc/command_result"
+FILES_TOPIC = "cnc/files"
+UPLOAD_TOPIC = "cnc/upload"
+UPLOAD_RESULT_TOPIC = "cnc/upload_result"
 RESULT_S = 30  # how long the answer to a shutdown request is shown
 STALE_S = 15  # the publisher repeats the status at least every 5 s
 
@@ -23,9 +27,11 @@ _online = False
 _status = {}
 _received = 0.0
 _log = []
+_files = None  # the machine's G-code folder; None until it has sent it
 _client = None
 _result = None  # the machine's answer to the last shutdown request
 _result_at = 0.0
+_waiting = {}  # (upload id, step) -> [event, the machine's reply]
 _limits = None  # [[min, max] for X, Y, Z], as the machine reports them
 
 # Where the tool has been, for the 3D view. None marks a break in the line.
@@ -74,7 +80,7 @@ def limits():
 
 
 def handle(topic, payload):
-    global _online, _status, _received, _log, _limits, _result, _result_at
+    global _online, _status, _received, _log, _limits, _result, _result_at, _files
     with _lock:
         if topic == ONLINE_TOPIC:
             if payload == b"online" and not _online:
@@ -89,13 +95,33 @@ def handle(topic, payload):
                 _result_at = time.monotonic()
             except (ValueError, TypeError, KeyError):
                 return
+        elif topic == UPLOAD_RESULT_TOPIC:
+            try:
+                data = json.loads(payload)
+                waiter = _waiting[(str(data["id"]), int(data["seq"]))]
+                waiter[1] = {"ok": bool(data["ok"]), "exists": bool(data.get("exists")),
+                             "message": str(data.get("message", ""))[:200]}
+                waiter[0].set()
+            except (ValueError, TypeError, KeyError):
+                return
+        elif topic == FILES_TOPIC:
+            try:
+                _files = [{"name": str(f["name"]), "size": int(f["size"]), "modified": float(f["modified"])}
+                          for f in json.loads(payload)["files"]]
+            except (ValueError, TypeError, KeyError):
+                return
         elif topic == LOG_TOPIC:
             try:
-                lines = json.loads(payload)["lines"]
+                data = json.loads(payload)
+                lines = data["lines"]
             except (ValueError, TypeError, KeyError):
                 return
             if isinstance(lines, list):
-                _log = [str(line) for line in lines[-LOG_MAX:]]
+                times = data.get("times")  # optional, one for each line
+                if not (isinstance(times, list) and len(times) == len(lines)):
+                    times = [None] * len(lines)
+                _log = [[t if isinstance(t, (int, float)) and 0 < t < 1e11 else None, str(line)]
+                        for t, line in zip(times[-LOG_MAX:], lines[-LOG_MAX:])]
         elif topic == STATUS_TOPIC:
             try:
                 data = json.loads(payload)
@@ -122,7 +148,7 @@ def snapshot():
 
 
 def log_lines():
-    """The last lines published, also while the machine is offline."""
+    """The last [time or None, line] pairs published, also while the machine is offline."""
     with _lock:
         return list(_log)
 
@@ -138,6 +164,27 @@ def request_shutdown():
     # Not retained, so the broker cannot replay it when the machine next starts.
     _client.publish(COMMAND_TOPIC, "shutdown", qos=1, retain=False)
     return True
+
+
+def upload_step(upload_id, seq, kind, payload, timeout=30):
+    """Send one step of an upload and wait for the machine to answer it."""
+    key, waiter = (upload_id, seq), [threading.Event(), None]
+    with _lock:
+        if _broker != "connected":
+            return {"ok": False, "message": "Not connected to the MQTT broker"}
+        _waiting[key] = waiter
+    try:
+        _client.publish(f"{UPLOAD_TOPIC}/{upload_id}/{seq}/{kind}", payload, qos=1, retain=False)
+        waiter[0].wait(timeout)
+    finally:
+        with _lock:
+            _waiting.pop(key, None)
+    return waiter[1] or {"ok": False, "message": "No answer from the machine"}
+
+
+def files():
+    with _lock:
+        return _files
 
 
 def _set_broker(state):
@@ -161,7 +208,7 @@ def start():
             return
         print("Connected to the MQTT broker", flush=True)
         _set_broker("connected")
-        client.subscribe([(ONLINE_TOPIC, 0), (STATUS_TOPIC, 0), (LOG_TOPIC, 0), (RESULT_TOPIC, 0)])
+        client.subscribe([(ONLINE_TOPIC, 0), (STATUS_TOPIC, 0), (LOG_TOPIC, 0), (FILES_TOPIC, 0), (RESULT_TOPIC, 0), (UPLOAD_RESULT_TOPIC, 1)])
 
     def on_disconnect(client, userdata, *args):
         reason = args[0] if len(args) == 1 else args[1]  # 1.x: (rc), 2.x: (flags, reason, properties)
