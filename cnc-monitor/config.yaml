@@ -1,5 +1,5 @@
 name: "EasyPz CNC Monitor"
-version: "0.5.0"
+version: "0.5.1"
 slug: "cnc-monitor"
 description: "A panel for watching a CNC machine, uploading G-code to it and shutting down its computer."
 url: "https://github.com/EasyPz309040/ha-addons/tree/main/cnc-monitor"

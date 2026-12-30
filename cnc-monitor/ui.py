@@ -79,7 +79,7 @@ section { background: var(--card); border: 1px solid var(--line); border-radius:
 #upload-state { display: block; margin-bottom: 8px; white-space: pre-line; overflow-wrap: anywhere; }
 /* A zero basis, so many files scroll instead of stretching the page. */
 #files-box { flex: 1 1 0; min-height: 0; overflow: auto; margin-top: 8px; }
-#files { display: grid; gap: 8px; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); }
+#files { display: grid; gap: 8px; grid-template-columns: minmax(0, 1fr); }
 #files button { display: flex; flex-direction: column; gap: 4px; margin: 0; padding: 8px 10px; text-align: left;
                 border: 1px solid var(--line); border-radius: 8px; background: var(--bg); color: var(--text); font: inherit; }
 #files button:hover, #files button.selected { border-color: #38bdf8; }
