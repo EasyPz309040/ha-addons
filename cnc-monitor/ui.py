@@ -52,9 +52,9 @@ PAGE = """<!DOCTYPE html>
 }
 body { margin: 0; padding: 16px; background: var(--bg); color: var(--text);
        font-family: system-ui, -apple-system, "Segoe UI", sans-serif; }
-h1 { margin: 0 0 8px; font-family: 'osifont', system-ui, sans-serif; font-size: 1.6rem; white-space: nowrap; }
-.title { display: flex; justify-content: space-between; align-items: center; gap: 16px; }
-.title img { height: 80px; min-width: 0; max-width: 60%; object-fit: contain; object-position: right center; }
+h1 { margin: 0; font-family: 'osifont', system-ui, sans-serif; font-size: 1.6rem; white-space: nowrap; }
+.title img { display: block; width: 100%; max-height: 220px; object-fit: contain; margin-bottom: 12px; }
+.title div { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 4px 12px; }
 /* Status and files on the left, the 3D view over the log on the right; one column when narrow. */
 main { display: grid; gap: 16px; grid-template-columns: minmax(320px, 440px) minmax(0, 1fr);
        grid-template-rows: auto 1fr 220px;
@@ -85,7 +85,7 @@ section { background: var(--card); border: 1px solid var(--line); border-radius:
 #files button:hover, #files button.selected { border-color: #38bdf8; }
 #files strong { font-size: 0.85rem; overflow-wrap: anywhere; }
 #log-card { grid-area: log; display: flex; flex-direction: column; }
-h2 { margin: 0 0 6px; font-size: 1rem; }
+h2 { margin: 0 0 6px; font-family: 'osifont', system-ui, sans-serif; font-size: 1.25rem; }
 #position-card button[aria-pressed="true"] { border-color: #38bdf8; color: #38bdf8; }
 .tabs { margin-bottom: 8px; border-bottom: 1px solid var(--line); }
 #preview-info { display: block; white-space: pre-line; overflow-wrap: anywhere; }
@@ -114,11 +114,11 @@ button { margin: 0 6px 8px 0; padding: 4px 12px; border: 1px solid var(--line); 
 <main>
   <section id="status-card">
     <div class="title">
+      <img src="./logo.svg?v=__LOGO__" alt="Logo">
       <div>
         <h1>CNC Monitor</h1>
         <p id="summary">Loading…</p>
       </div>
-      <img src="./logo.svg?v=__LOGO__" alt="Logo">
     </div>
     <dl>
       <div><dt>State</dt><dd id="state">–</dd></div>
@@ -146,7 +146,7 @@ button { margin: 0 6px 8px 0; padding: 4px 12px; border: 1px solid var(--line); 
     <small id="files-state">No file list received.</small>
   </section>
   <section id="position-card">
-    <h2>Position</h2>
+    <h2>3D View</h2>
     <div class="tabs">
       <button id="tab-live" aria-pressed="true">Live</button><button id="tab-preview" aria-pressed="false">Preview</button>
     </div>
