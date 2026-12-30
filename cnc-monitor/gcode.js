@@ -1,17 +1,64 @@
 // Reads enough G-code to draw its tool path: straight moves, arcs and drilling
 // cycles. It is not an interpreter; what it cannot follow is listed in warnings.
-const POINTS_MAX = 200000;
+// The whole path is kept, however long the file: beyond this many points, detail
+// finer than a growing step is left out of the drawing.
+const DRAWN_MAX = 200000;
+
+// Drops the points nearer than step to the one kept before, but never a line's end.
+function thin(path, step) {
+  let kept = 0, last = null;
+  for (let i = 0; i < path.length; i++) {
+    const p = path[i];
+    if (!p || !last || i + 1 === path.length || !path[i + 1] ||
+        Math.hypot(p[0] - last[0], p[1] - last[1], p[2] - last[2]) >= step) {
+      path[kept++] = p;
+      last = p;
+    }
+  }
+  path.length = kept;
+}
+
+function newBox() { return [0, 1, 2].map(() => [Infinity, -Infinity]); }
+function grow(box, p) {
+  for (let i = 0; i < 3; i++) {
+    if (p[i] < box[i][0]) box[i][0] = p[i];
+    if (p[i] > box[i][1]) box[i][1] = p[i];
+  }
+}
 
 function parseGcode(text) {
   const rapid = [], feed = [], warnings = new Set();
   const pos = [null, null, null];
   let motion = null, absolute = true, arcAbsolute = false, plane = 17, unit = 1;
-  let toInitial = true, cycleR = null, cycleZ = null, count = 0;
+  let toInitial = true, cycleR = null, cycleZ = null;
 
+  // Sizes are measured on every point, also those the drawing leaves out.
+  const cuts = newBox(), all = newBox();
+  let step = 0.05;
+  // ends holds, for each path, where it stands now: its last point may be left out.
+  const ends = new Map();
+  const close = path => {
+    const end = ends.get(path);
+    if (end && path[path.length - 1] !== end) path.push(end);
+  };
   const add = (path, from, to) => {
-    if (path[path.length - 1] !== from) path.push(null, from);
-    path.push(to);
-    count++;
+    if (ends.get(path) !== from) {
+      close(path);
+      path.push(null, from);
+    }
+    const last = path[path.length - 1];
+    if (Math.hypot(to[0] - last[0], to[1] - last[1], to[2] - last[2]) >= step) path.push(to);
+    ends.set(path, to);
+    for (const p of [from, to]) {
+      grow(all, p);
+      if (path === feed) grow(cuts, p);
+    }
+    while (rapid.length + feed.length > DRAWN_MAX && step < 1000) {
+      step *= 2;
+      thin(rapid, step);
+      thin(feed, step);
+      warnings.add("A long file: fine detail is left out of the drawing.");
+    }
   };
   // Draws to a point, once it is known where the move starts in X and Y.
   let last = null;
@@ -54,7 +101,7 @@ function parseGcode(text) {
     sweep += (turns - 1) * 2 * Math.PI * (clockwise ? -1 : 1);
     const r0 = Math.hypot(from[a] - ca, from[b] - cb), r1 = Math.hypot(end[a] - ca, end[b] - cb);
     const steps = Math.max(2, Math.ceil(Math.abs(sweep) / (Math.PI / 36)));
-    for (let i = 1; i <= steps && count < POINTS_MAX; i++) {
+    for (let i = 1; i <= steps; i++) {
       const t = i / steps, angle = start + sweep * t, r = r0 + (r1 - r0) * t;
       const p = [0, 0, 0];
       p[a] = i === steps ? end[a] : ca + r * Math.cos(angle);
@@ -78,10 +125,6 @@ function parseGcode(text) {
   };
 
   for (const raw of text.split(/\r?\n/)) {
-    if (count >= POINTS_MAX) {
-      warnings.add("The file is too long to draw in full; only the start is shown.");
-      break;
-    }
     const line = raw.replace(/\([^)]*\)|;.*/g, "").replace(/\s+/g, "").toUpperCase().replace(/^\//, "");
     if (!line || line === "%") continue;
     if (/[#\[]|^(N\d+)?O/.test(line)) {
@@ -131,7 +174,15 @@ function parseGcode(text) {
     }
     if (ms.includes(2) || ms.includes(30)) break;
   }
-  return {rapid, feed, warnings: [...warnings]};
+  close(rapid);
+  close(feed);
+  const measured = box => box[0][0] === Infinity ? null : box;
+  return {rapid, feed, cuts: measured(cuts), all: measured(all), warnings: [...warnings]};
+}
+
+// The corners of a box, to find where it lands on the machine.
+function corners(box) {
+  return [0, 1, 2, 3, 4, 5, 6, 7].map(n => box.map((range, i) => range[(n >> i) & 1]));
 }
 
 // Where a program's point is on the machine, as LinuxCNC applies its offsets.

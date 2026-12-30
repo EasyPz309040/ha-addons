@@ -19,7 +19,6 @@ PORT = int(os.environ.get("INGRESS_PORT", "8099"))
 # Home Assistant's ingress proxy. Shutdown and uploads are taken from nowhere else.
 INGRESS_PEER = "172.30.32.2"
 PIECE_MAX = 256 * 1024  # one request's worth of a file, not a limit on the file
-PREVIEW_MAX = 10 * 1024 * 1024  # bytes; a browser struggles to draw more
 FILE_NAME = re.compile(r"\w[\w .()+-]{0,120}\.(ngc|nc|gcode)", re.IGNORECASE)
 _hashes = {}  # upload id -> checksum of the pieces the machine has confirmed
 # Box for the 3D view until the machine reports its limits, in mm.
@@ -97,7 +96,7 @@ dl { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; margin: 16
 dt { color: var(--muted); font-size: 0.85rem; }
 dd { margin: 0; font-size: 1.5rem; font-variant-numeric: tabular-nums; }
 small { color: var(--muted); }
-#shutdown { margin: 16px 12px 0 0; border: 1px solid color-mix(in srgb, var(--muted) 60%, transparent); border-radius: 6px; padding: 4px 12px;
+#shutdown { margin: 16px 12px 0 0; border: 1px solid color-mix(in srgb, var(--muted) 60%, transparent); border-radius: 6px; padding: 4px 10px 4px 7px;
             background: none; color: var(--muted); font-size: 0.85rem;
             display: inline-flex; align-items: center; gap: 6px; vertical-align: middle; }
 #shutdown:hover:enabled, #shutdown:focus-visible { border-color: #e53935; color: #e53935; }
@@ -292,7 +291,7 @@ function showPreview() {
   const map = path => path.map(p => p && toMachine(p, offsets));
   const paths = {rapid: map(job.rapid), feed: map(job.feed)};
   view.preview(paths);
-  const size = extents(job.feed), all = extents(paths.rapid, paths.feed);
+  const size = job.cuts, all = job.all && extents(corners(job.all).map(p => toMachine(p, offsets)));
   const lines = [selected];
   if (size) lines.push("Cutting moves: " + size.map(([a, b], i) => `${"XYZ"[i]} ${a.toFixed(1)} to ${b.toFixed(1)}`).join(", ") + " mm");
   else lines.push("No cutting moves found.");
@@ -308,11 +307,11 @@ async function openFile(name) {
   [tab, selected, job, jobNote] = ["preview", name, null, `Loading ${name}…`];
   markSelected();
   showPreview();
-  let result = null, note = "";
   const size = sizes.get(name) ?? 0, pieces = [];
+  let result = null, note = "";
   const id = Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
   try {
-    for (let offset = 0, done = false; !done && mine === loading && !note;) {
+    for (let offset = 0, done = false; !note && !done && mine === loading;) {
       jobNote = `Loading ${name}… ${size ? Math.min(99, Math.floor(offset / size * 100)) : 0}%`;
       showPreview();
       const response = await fetch(`./file?${new URLSearchParams({name, id, offset})}`,
@@ -425,8 +424,6 @@ class Handler(BaseHTTPRequestHandler):
             status, message = 403, "Refused"
         elif not (FILE_NAME.fullmatch(name) and re.fullmatch("[a-z0-9]{1,32}", read_id) and offset.isdigit()):
             status, message = 400, "This file name cannot be previewed"
-        elif int(offset) >= PREVIEW_MAX:
-            status, message = 413, "Too large to preview (over 10 MB)"
         else:
             ok, piece = monitor.read_piece(read_id, name, int(offset))
             if ok:
