@@ -9,6 +9,7 @@ import hashlib
 import json
 import os
 import re
+import secrets
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
@@ -19,6 +20,7 @@ PORT = int(os.environ.get("INGRESS_PORT", "8099"))
 # Home Assistant's ingress proxy. Shutdown and uploads are taken from nowhere else.
 INGRESS_PEER = "172.30.32.2"
 PIECE_MAX = 256 * 1024  # one request's worth of a file, not a limit on the file
+PREVIEW_MAX = 10 * 1024 * 1024  # bytes; a browser struggles to draw more
 FILE_NAME = re.compile(r"\w[\w .()+-]{0,120}\.(ngc|nc|gcode)", re.IGNORECASE)
 _hashes = {}  # upload id -> checksum of the pieces the machine has confirmed
 # Box for the 3D view until the machine reports its limits, in mm.
@@ -30,6 +32,7 @@ CUSTOM_LOGO = Path("/share/cnc-monitor/logo.svg")
 # Served from their own routes. osifont is LGPL v3 with font exception:
 # https://github.com/hikikomori82/osifont
 ASSETS = {
+    "/gcode.js": ("gcode.js", "text/javascript; charset=utf-8"),
     "/upload.js": ("upload.js", "text/javascript; charset=utf-8"),
     "/view.js": ("view.js", "text/javascript; charset=utf-8"),
     "/font.woff": ("osifont-lgpl3fe.woff", "font/woff"),
@@ -52,10 +55,10 @@ body { margin: 0; padding: 16px; background: var(--bg); color: var(--text);
 h1 { margin: 0 0 8px; font-family: 'osifont', system-ui, sans-serif; font-size: 1.6rem; white-space: nowrap; }
 .title { display: flex; justify-content: space-between; align-items: center; gap: 16px; }
 .title img { height: 80px; min-width: 0; max-width: 60%; object-fit: contain; object-position: right center; }
-/* Status and log on the left, the 3D view takes the rest; one column when narrow. */
+/* Status and files on the left, the 3D view over the log on the right; one column when narrow. */
 main { display: grid; gap: 16px; grid-template-columns: minmax(320px, 440px) minmax(0, 1fr);
-       grid-template-rows: auto auto 1fr;
-       grid-template-areas: "status position" "files position" "log position";
+       grid-template-rows: auto 1fr 220px;
+       grid-template-areas: "status position" "files position" "files log";
        min-height: calc(100vh - 32px); }
 @media (max-width: 900px) {
   main { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto;
@@ -64,19 +67,28 @@ main { display: grid; gap: 16px; grid-template-columns: minmax(320px, 440px) min
 section { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 16px; }
 #status-card { grid-area: status; }
 #position-card { grid-area: position; display: flex; flex-direction: column; }
-#files-card { grid-area: files; }
-#drop { display: block; border: 2px dashed var(--line); border-radius: 8px; padding: 18px 12px; margin-bottom: 8px;
-        text-align: center; color: var(--muted); cursor: pointer; }
-#drop:hover, #drop:focus-within, #files-card.over #drop { border-color: #38bdf8; color: var(--text); }
+#files-card { grid-area: files; display: flex; flex-direction: column; min-height: 240px; }
+/* The whole panel takes dropped files; the icon opens the file picker. */
+#files-card.over { border: 1px dashed #38bdf8; box-shadow: inset 0 0 0 1px #38bdf8; }
+.head { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 6px; }
+.head h2 { margin: 0; }
+#pick { display: flex; padding: 4px; border: 1px solid var(--line); border-radius: 6px; cursor: pointer; }
+#pick:hover, #pick:focus-within { border-color: #38bdf8; }
 /* Out of sight but still reachable with the keyboard. */
-#drop input { position: absolute; width: 1px; height: 1px; opacity: 0; }
+#pick input { position: absolute; width: 1px; height: 1px; opacity: 0; }
 #upload-state { display: block; margin-bottom: 8px; white-space: pre-line; overflow-wrap: anywhere; }
-#files-box { max-height: 220px; overflow: auto; }
-table { width: 100%; border-collapse: collapse; font-size: 0.85rem; }
-td { padding: 3px 0; border-top: 1px solid var(--line); overflow-wrap: anywhere; }
-td + td { text-align: right; white-space: nowrap; padding-left: 12px; color: var(--muted); }
-#log-card { grid-area: log; display: flex; flex-direction: column; min-height: 200px; }
+/* A zero basis, so many files scroll instead of stretching the page. */
+#files-box { flex: 1 1 0; min-height: 0; overflow: auto; margin-top: 8px; }
+#files { display: grid; gap: 8px; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); }
+#files button { display: flex; flex-direction: column; gap: 4px; margin: 0; padding: 8px 10px; text-align: left;
+                border: 1px solid var(--line); border-radius: 8px; background: var(--bg); color: var(--text); font: inherit; }
+#files button:hover, #files button.selected { border-color: #38bdf8; }
+#files strong { font-size: 0.85rem; overflow-wrap: anywhere; }
+#log-card { grid-area: log; display: flex; flex-direction: column; }
 h2 { margin: 0 0 6px; font-size: 1rem; }
+#position-card button[aria-pressed="true"] { border-color: #38bdf8; color: #38bdf8; }
+.tabs { margin-bottom: 8px; border-bottom: 1px solid var(--line); }
+#preview-info { display: block; white-space: pre-line; overflow-wrap: anywhere; }
 p { margin: 0; color: var(--muted); }
 /* The same status dot as Trade Analyst. */
 #summary { color: var(--text); display: flex; align-items: center; gap: 6px; }
@@ -86,13 +98,14 @@ dl { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; margin: 16
 dt { color: var(--muted); font-size: 0.85rem; }
 dd { margin: 0; font-size: 1.5rem; font-variant-numeric: tabular-nums; }
 small { color: var(--muted); }
-#shutdown { margin: 16px 12px 0 0; border: 0; border-radius: 999px; padding: 8px 18px;
-            background: #e53935; color: #fff; font-weight: 700; }
+#shutdown { margin: 16px 12px 0 0; border: 1px solid var(--line); border-radius: 6px; padding: 4px 12px;
+            background: none; color: var(--muted); font-size: 0.85rem; }
+#shutdown:hover:enabled, #shutdown:focus-visible { border-color: #e53935; color: #e53935; }
 #shutdown:disabled { opacity: 0.4; cursor: default; }
 canvas { display: block; flex: 1 1 0; width: 100%; min-height: 420px; touch-action: none; cursor: grab; }
 /* A zero basis, so a long log scrolls instead of stretching the page. */
 pre { flex: 1 1 0; min-height: 0; overflow: auto; margin: 0; font-size: 0.8rem; white-space: pre-wrap; }
-@media (max-width: 900px) { canvas { flex: none; height: 420px; } pre { flex: none; max-height: 320px; } }
+@media (max-width: 900px) { canvas { flex: none; height: 420px; } pre, #files-box { flex: none; max-height: 320px; } }
 button { margin: 0 6px 8px 0; padding: 4px 12px; border: 1px solid var(--line); border-radius: 6px;
          background: var(--bg); color: var(--text); cursor: pointer; }
 </style>
@@ -120,21 +133,30 @@ button { margin: 0 6px 8px 0; padding: 4px 12px; border: 1px solid var(--line); 
     <div><button id="shutdown" disabled>Shut down Pi</button><small id="answer"></small></div>
   </section>
   <section id="files-card">
-    <h2>Files on the Pi</h2>
-    <label id="drop">Drop G-code here, or click to choose
-      <input type="file" id="file" accept=".ngc,.nc,.gcode" multiple></label>
-    <small id="upload-state">Files are saved, not run.</small>
-    <div id="files-box"><table><tbody id="files"></tbody></table></div>
+    <div class="head">
+      <h2>Files on the Pi</h2>
+      <label id="pick" title="Upload G-code">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+             stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M12 16V4M7 9l5-5 5 5M4 16v3a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-3"/></svg>
+        <input type="file" id="file" accept=".ngc,.nc,.gcode" multiple aria-label="Upload G-code"></label>
+    </div>
+    <small id="upload-state">Drop G-code on this panel. Files are saved, not run.</small>
+    <div id="files-box"><div id="files"></div></div>
     <small id="files-state">No file list received.</small>
   </section>
   <section id="position-card">
     <h2>Position</h2>
+    <div class="tabs">
+      <button id="tab-live" aria-pressed="true">Live</button><button id="tab-preview" aria-pressed="false">Preview</button>
+    </div>
     <div>
       <button data-view="iso">3D</button><button data-view="top">Top</button>
       <button data-view="front">Front</button><button data-view="side">Side</button>
       <button id="clear">Clear trail</button>
     </div>
     <canvas id="view"></canvas>
+    <small id="preview-info" hidden></small>
     <small>Drag to rotate, scroll to zoom.</small>
   </section>
   <section id="log-card">
@@ -142,6 +164,7 @@ button { margin: 0 6px 8px 0; padding: 4px 12px; border: 1px solid var(--line); 
     <pre id="log">No log received.</pre>
   </section>
 </main>
+<script src="./gcode.js"></script>
 <script src="./view.js"></script>
 <script src="./upload.js"></script>
 <script>
@@ -222,6 +245,10 @@ async function refresh() {
       show(axis, typeof s[axis] === "number" ? s[axis].toFixed(2) : null);
     const t = d.trail, at = [s.x, s.y, s.z];
     ({epoch, seq} = t);
+    const changed = JSON.stringify([offsets, travel]);
+    offsets = s.offsets ?? offsets;  // the last known, also while offline
+    travel = d.limits;
+    if (tab === "preview" && changed !== JSON.stringify([offsets, travel])) showPreview();
     view.update(d.limits, t.points, t.reset, at.every(v => typeof v === "number") ? at : null);
   } catch (e) {
     show("summary", "Cannot reach the add-on");
@@ -246,6 +273,57 @@ async function refreshLog() {
   } catch (e) {}
   setTimeout(refreshLog, 5000);
 }
+let tab = "live", selected = null, job = null, jobNote = "Select a file in the list to preview it.";
+let offsets = null, travel = null, loading = 0;
+function showPreview() {
+  const info = document.getElementById("preview-info");
+  info.hidden = tab !== "preview";
+  document.getElementById("clear").hidden = tab !== "live";
+  for (const name of ["live", "preview"])
+    document.getElementById(`tab-${name}`).setAttribute("aria-pressed", tab === name);
+  if (tab === "live") return view.preview(null);
+  if (!job) {
+    info.textContent = jobNote;
+    return view.preview({rapid: [], feed: []});
+  }
+  const map = path => path.map(p => p && toMachine(p, offsets));
+  const paths = {rapid: map(job.rapid), feed: map(job.feed)};
+  view.preview(paths);
+  const size = extents(job.feed), all = extents(paths.rapid, paths.feed);
+  const lines = [selected];
+  if (size) lines.push("Cutting moves: " + size.map(([a, b], i) => `${"XYZ"[i]} ${a.toFixed(1)} to ${b.toFixed(1)}`).join(", ") + " mm");
+  else lines.push("No cutting moves found.");
+  if (!offsets) lines.push("The work offset is not known, so the path is drawn from machine zero.");
+  else if (all && travel) {
+    const out = [..."XYZ"].filter((_, i) => all[i][0] < travel[i][0] - 0.01 || all[i][1] > travel[i][1] + 0.01);
+    lines.push(out.length ? `⚠ Goes outside the travel in ${out.join(", ")}.` : "Within the travel at the current work offset.");
+  }
+  info.textContent = [...lines, ...job.warnings.map(w => "⚠ " + w)].join("\\n");
+}
+async function openFile(name) {
+  const mine = ++loading;
+  [tab, selected, job, jobNote] = ["preview", name, null, `Loading ${name}…`];
+  markSelected();
+  showPreview();
+  let result = null, note = "";
+  try {
+    const response = await fetch(`./file?name=${encodeURIComponent(name)}`,
+      {cache: "no-store", headers: {"X-Requested-With": "cnc-monitor"}});
+    if (response.ok) result = parseGcode(await response.text());
+    else note = (await response.json()).message;
+  } catch (e) {
+    note = "Cannot reach the add-on";
+  }
+  if (mine !== loading) return;  // another file was chosen meanwhile
+  [job, jobNote] = [result, note];
+  showPreview();
+}
+function markSelected() {
+  for (const tile of document.getElementById("files").children)
+    tile.classList.toggle("selected", tile.firstChild.textContent === selected);
+}
+for (const name of ["live", "preview"])
+  document.getElementById(`tab-${name}`).onclick = () => { tab = name; showPreview(); };
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 const two = n => String(n).padStart(2, "0");
 function stamp(seconds) {
@@ -254,17 +332,25 @@ function stamp(seconds) {
          `${two(d.getHours())}:${two(d.getMinutes())}:${two(d.getSeconds())}`;
 }
 const fileSize = n => n < 1024 ? `${n} B` : n < 1048576 ? `${(n / 1024).toFixed(1)} KB` : `${(n / 1048576).toFixed(1)} MB`;
+let listed = "";
 async function refreshFiles() {
   try {
     const files = await (await fetch("./files", {cache: "no-store"})).json();
-    if (files) {
+    if (files && JSON.stringify(files) !== listed) {
+      listed = JSON.stringify(files);
+      files.sort((a, b) => b.modified - a.modified || a.name.localeCompare(b.name));  // newest first
       document.getElementById("files").replaceChildren(...files.map(f => {
-        const row = document.createElement("tr");
-        for (const text of [f.name, fileSize(f.size), stamp(f.modified)])
-          row.insertCell().textContent = text;
-        return row;
+        const tile = document.createElement("button");
+        const name = document.createElement("strong"), detail = document.createElement("small");
+        name.textContent = f.name;
+        detail.textContent = `${stamp(f.modified)} · ${fileSize(f.size)}`;
+        tile.append(name, detail);
+        tile.title = "Preview";
+        tile.onclick = () => openFile(f.name);
+        return tile;
       }));
       show("files-state", files.length ? "" : "The folder is empty.");
+      markSelected();
     }
   } catch (e) {}
   setTimeout(refreshFiles, 5000);
@@ -300,6 +386,8 @@ class Handler(BaseHTTPRequestHandler):
             self._send(json.dumps(monitor.log_lines()).encode(), "application/json", "no-store")
         elif path == "/files":
             self._send(json.dumps(monitor.files()).encode(), "application/json", "no-store")
+        elif path == "/file":
+            self._send_file()
         elif path == "/logo.svg":
             logo = CUSTOM_LOGO if CUSTOM_LOGO.is_file() else HERE / "logo.svg"
             self._send(logo.read_bytes(), "image/svg+xml", "no-cache")
@@ -308,6 +396,32 @@ class Handler(BaseHTTPRequestHandler):
             self._send((HERE / name).read_bytes(), content_type, "no-cache")
         else:
             self.send_error(404)
+
+    def _send_file(self):
+        """A G-code file from the machine, fetched a piece at a time."""
+        name = parse_qs(urlsplit(self.path).query).get("name", [""])[0]
+        data, message = bytearray(), ""
+        if not self._from_the_page():
+            status, message = 403, "Refused"
+        elif not FILE_NAME.fullmatch(name):
+            status, message = 400, "This file name cannot be previewed"
+        else:
+            status, read_id = 200, secrets.token_hex(8)
+            while True:
+                ok, piece = monitor.read_piece(read_id, name, len(data))
+                if not ok:
+                    status, message = 502, piece
+                    break
+                data += piece
+                if len(data) > PREVIEW_MAX:
+                    status, message = 413, "Too large to preview (over 10 MB)"
+                    break
+                if len(piece) < PIECE_MAX:
+                    break
+        if status == 200:
+            self._send(bytes(data), "text/plain; charset=utf-8", "no-store")
+        else:
+            self._send(json.dumps({"message": message}).encode(), "application/json", "no-store", status)
 
     def _from_the_page(self):
         # The header cannot be set by another site's form.
@@ -361,8 +475,8 @@ class Handler(BaseHTTPRequestHandler):
         else:
             self.send_error(404)
 
-    def _send(self, body, content_type, cache):
-        self.send_response(200)
+    def _send(self, body, content_type, cache, status=200):
+        self.send_response(status)
         self.send_header("Content-Type", content_type)
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", cache)

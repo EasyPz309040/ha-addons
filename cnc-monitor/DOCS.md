@@ -10,11 +10,17 @@ The panel draws the travel box with its size on each axis, the tool and a trail 
 
 ## Files on the Pi
 
-Drop `.ngc`, `.nc` or `.gcode` files on the panel, or click the drop area to choose them. They upload one at a time. The publisher saves them in its G-code folder; they are never opened or run. There is no size limit beyond the machine's free space. An existing file is replaced only after you confirm. Check a program in your controller's preview before running it.
+Drop `.ngc`, `.nc` or `.gcode` files anywhere on the panel, or choose them with the upload icon at its top right. They upload one at a time. The publisher saves them in its G-code folder; they are never opened or run. There is no size limit beyond the machine's free space. An existing file is replaced only after you confirm. Check a program in your controller's preview before running it.
 
 The add-on publishes to `cnc/upload/<id>/<step>/<kind>` (not retained): `start` with `{"name", "size", "overwrite"}`, `piece` with up to 256 KB of the file, then `end` with `{"sha256"}`. The publisher answers every step on `cnc/upload_result` with `{"id", "seq", "ok", "exists", "message"}`. Anyone with access to your MQTT broker can upload files.
 
-The panel lists the publisher's G-code folder. It comes from the retained topic `cnc/files`: `{"files": [{"name": "part.ngc", "size": 1234, "modified": 1700000000}]}`, with `modified` in seconds since 1970. Apart from uploading, the panel cannot open, change or delete files.
+The panel lists the publisher's G-code folder. It comes from the retained topic `cnc/files`: `{"files": [{"name": "part.ngc", "size": 1234, "modified": 1700000000}]}`, with `modified` in seconds since 1970. Apart from uploading and reading for the preview, the panel cannot change or delete files.
+
+## Preview a file
+
+Select a file tile to draw its tool path on the **Preview** tab: cutting moves solid, rapid moves dashed. It is placed using the machine's current work offset, and says whether it stays within the travel. It reads straight moves, arcs and drilling cycles; variables, loops, subroutines and cutter compensation are not followed, and it warns when a file uses them. Files over 10 MB are not previewed. Trust your controller's own preview before cutting.
+
+The add-on publishes `{"id", "name", "offset"}` to `cnc/read` (not retained). The publisher answers on `cnc/read_result/<id>/<offset>/ok` with up to 256 KB of the file's bytes (less means the end), or on `.../error` with a message. For the offsets it adds `"offsets": {"g5x": [x, y, z], "g92": [x, y, z], "tool": [x, y, z], "rotation": degrees}` to `cnc/status`. Anyone with access to your MQTT broker can read the files.
 
 ## Shut down
 

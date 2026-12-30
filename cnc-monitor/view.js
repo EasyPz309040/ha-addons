@@ -8,7 +8,7 @@ const VIEWS = {iso: [FRONT - 0.6, 0.6], top: [FRONT, Math.PI / 2], front: [FRONT
 function createView(canvas) {
   const ctx = canvas.getContext("2d");
   let [yaw, pitch] = VIEWS.iso, zoom = 1, drag = null;
-  let limits = [[0, 300], [0, 300], [-100, 0]], trail = [], tool = null;
+  let limits = [[0, 300], [0, 300], [-100, 0]], trail = [], tool = null, job = null;
 
   function draw() {
     const w = canvas.clientWidth, h = canvas.clientHeight, dpr = window.devicePixelRatio || 1;
@@ -74,6 +74,11 @@ function createView(canvas) {
     ctx.textAlign = "start";
     ctx.textBaseline = "alphabetic";
 
+    if (job) {  // a file's path in place of the live trail and tool
+      line(job.rapid, "#f59e0b", 1, [3, 4]);
+      line(job.feed, "#38bdf8", 1.5);
+      return;
+    }
     line(trail, "#38bdf8", 2);
 
     if (tool) {
@@ -115,6 +120,7 @@ function createView(canvas) {
       tool = position;
       draw();
     },
+    preview(paths) { job = paths; draw(); },
     look(name) { [yaw, pitch] = VIEWS[name]; zoom = 1; draw(); },
   };
 }

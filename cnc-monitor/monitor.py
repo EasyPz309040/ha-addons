@@ -1,8 +1,8 @@
 """MQTT client that keeps the latest machine status.
 
-It publishes two things, a shutdown request for the machine's computer and the
-pieces of an uploaded file; the machine decides whether to accept them. Nothing
-can move the machine.
+It publishes three things: a shutdown request for the machine's computer, the
+pieces of an uploaded file and requests to read a file back. The machine decides
+whether to accept them. Nothing can move the machine.
 """
 import json
 import os
@@ -18,6 +18,8 @@ RESULT_TOPIC = "cnc/command_result"
 FILES_TOPIC = "cnc/files"
 UPLOAD_TOPIC = "cnc/upload"
 UPLOAD_RESULT_TOPIC = "cnc/upload_result"
+READ_TOPIC = "cnc/read"
+READ_RESULT_TOPIC = "cnc/read_result"
 RESULT_S = 30  # how long the answer to a shutdown request is shown
 STALE_S = 15  # the publisher repeats the status at least every 5 s
 
@@ -31,7 +33,7 @@ _files = None  # the machine's G-code folder; None until it has sent it
 _client = None
 _result = None  # the machine's answer to the last shutdown request
 _result_at = 0.0
-_waiting = {}  # (upload id, step) -> [event, the machine's reply]
+_waiting = {}  # (upload id, step) or (read id, "read", offset) -> [event, reply]
 _limits = None  # [[min, max] for X, Y, Z], as the machine reports them
 
 # Where the tool has been, for the 3D view. None marks a break in the line.
@@ -104,6 +106,14 @@ def handle(topic, payload):
                 waiter[0].set()
             except (ValueError, TypeError, KeyError):
                 return
+        elif topic.startswith(READ_RESULT_TOPIC + "/"):
+            try:
+                _, _, read_id, offset, outcome = topic.split("/")
+                waiter = _waiting[(read_id, "read", int(offset))]
+            except (ValueError, KeyError):
+                return
+            waiter[1] = (outcome == "ok", payload)
+            waiter[0].set()
         elif topic == FILES_TOPIC:
             try:
                 _files = [{"name": str(f["name"]), "size": int(f["size"]), "modified": float(f["modified"])}
@@ -182,6 +192,26 @@ def upload_step(upload_id, seq, kind, payload, timeout=30):
     return waiter[1] or {"ok": False, "message": "No answer from the machine"}
 
 
+def read_piece(read_id, name, offset, timeout=15):
+    """Ask for part of a file. Returns (True, its bytes) or (False, why not)."""
+    key, waiter = (read_id, "read", offset), [threading.Event(), None]
+    with _lock:
+        if _broker != "connected":
+            return False, "Not connected to the MQTT broker"
+        _waiting[key] = waiter
+    try:
+        request = json.dumps({"id": read_id, "name": name, "offset": offset})
+        _client.publish(READ_TOPIC, request, qos=1, retain=False)
+        waiter[0].wait(timeout)
+    finally:
+        with _lock:
+            _waiting.pop(key, None)
+    if waiter[1] is None:
+        return False, "No answer from the machine. Its script may need updating."
+    ok, payload = waiter[1]
+    return ok, payload if ok else payload.decode("utf-8", "replace")[:200]
+
+
 def files():
     with _lock:
         return _files
@@ -208,7 +238,7 @@ def start():
             return
         print("Connected to the MQTT broker", flush=True)
         _set_broker("connected")
-        client.subscribe([(ONLINE_TOPIC, 0), (STATUS_TOPIC, 0), (LOG_TOPIC, 0), (FILES_TOPIC, 0), (RESULT_TOPIC, 0), (UPLOAD_RESULT_TOPIC, 1)])
+        client.subscribe([(ONLINE_TOPIC, 0), (STATUS_TOPIC, 0), (LOG_TOPIC, 0), (FILES_TOPIC, 0), (RESULT_TOPIC, 0), (UPLOAD_RESULT_TOPIC, 1), (READ_RESULT_TOPIC + "/#", 1)])
 
     def on_disconnect(client, userdata, *args):
         reason = args[0] if len(args) == 1 else args[1]  # 1.x: (rc), 2.x: (flags, reason, properties)
