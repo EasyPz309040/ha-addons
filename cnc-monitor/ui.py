@@ -54,19 +54,23 @@ h1 { margin: 0 0 8px; font-family: 'osifont', system-ui, sans-serif; font-size: 
 .title img { height: 80px; min-width: 0; max-width: 60%; object-fit: contain; object-position: right center; }
 /* Status and log on the left, the 3D view takes the rest; one column when narrow. */
 main { display: grid; gap: 16px; grid-template-columns: minmax(320px, 440px) minmax(0, 1fr);
-       grid-template-rows: auto auto auto 1fr;
-       grid-template-areas: "status position" "upload position" "files position" "log position";
+       grid-template-rows: auto auto 1fr;
+       grid-template-areas: "status position" "files position" "log position";
        min-height: calc(100vh - 32px); }
 @media (max-width: 900px) {
   main { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto;
-         grid-template-areas: "status" "upload" "files" "position" "log"; min-height: 0; }
+         grid-template-areas: "status" "files" "position" "log"; min-height: 0; }
 }
 section { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 16px; }
 #status-card { grid-area: status; }
 #position-card { grid-area: position; display: flex; flex-direction: column; }
-#upload-card { grid-area: upload; }
-#upload-card input { display: block; max-width: 100%; margin-bottom: 8px; }
 #files-card { grid-area: files; }
+#drop { display: block; border: 2px dashed var(--line); border-radius: 8px; padding: 18px 12px; margin-bottom: 8px;
+        text-align: center; color: var(--muted); cursor: pointer; }
+#drop:hover, #drop:focus-within, #files-card.over #drop { border-color: #38bdf8; color: var(--text); }
+/* Out of sight but still reachable with the keyboard. */
+#drop input { position: absolute; width: 1px; height: 1px; opacity: 0; }
+#upload-state { display: block; margin-bottom: 8px; white-space: pre-line; overflow-wrap: anywhere; }
 #files-box { max-height: 220px; overflow: auto; }
 table { width: 100%; border-collapse: collapse; font-size: 0.85rem; }
 td { padding: 3px 0; border-top: 1px solid var(--line); overflow-wrap: anywhere; }
@@ -115,14 +119,11 @@ button { margin: 0 6px 8px 0; padding: 4px 12px; border: 1px solid var(--line); 
     This is a display, not a safety signal.</small>
     <div><button id="shutdown" disabled>Shut down Pi</button><small id="answer"></small></div>
   </section>
-  <section id="upload-card">
-    <h2>Upload G-code</h2>
-    <input type="file" id="file" accept=".ngc,.nc,.gcode">
-    <button id="upload">Upload to Pi</button>
-    <small id="upload-state">The file is saved, not run.</small>
-  </section>
   <section id="files-card">
     <h2>Files on the Pi</h2>
+    <label id="drop">Drop G-code here, or click to choose
+      <input type="file" id="file" accept=".ngc,.nc,.gcode" multiple></label>
+    <small id="upload-state">Files are saved, not run.</small>
     <div id="files-box"><table><tbody id="files"></tbody></table></div>
     <small id="files-state">No file list received.</small>
   </section>
@@ -166,18 +167,43 @@ shutdown.onclick = async () => {
   }, 10000);
 };
 let answered = false;  // the text beside the button came from the machine
-document.getElementById("upload").onclick = async () => {
-  const button = document.getElementById("upload"), file = document.getElementById("file").files[0];
-  if (!file) return show("upload-state", "Choose a file first.");
-  button.disabled = true;
-  show("upload-state", "Uploading…");
-  const reply = await uploadFile(file, {
-    progress: part => show("upload-state", `Uploading… ${Math.floor(part * 100)}%`),
-    confirmOverwrite: name => confirm(`${name} is already on the Pi. Replace it?`),
-  });
-  show("upload-state", reply.message || (reply.ok ? "Saved." : "Upload failed."));
-  button.disabled = false;
+// One file at a time; files added meanwhile join the queue.
+const queue = [], failed = [];
+let uploading = false, saved = 0;
+async function addFiles(files) {
+  queue.push(...files);
+  if (uploading) return;
+  uploading = true;
+  while (queue.length) {
+    const file = queue.shift();
+    show("upload-state", `Uploading ${file.name}…`);
+    const reply = await uploadFile(file, {
+      progress: part => show("upload-state", `Uploading ${file.name}… ${Math.floor(part * 100)}%`),
+      confirmOverwrite: name => confirm(`${name} is already on the Pi. Replace it?`),
+    });
+    if (reply.ok) saved++;
+    else failed.push(`${file.name}: ${reply.message || "Upload failed."}`);
+  }
+  const done = saved ? [`Saved ${saved} ${saved === 1 ? "file" : "files"}.`] : [];
+  show("upload-state", [...done, ...failed].join("\\n"));
+  uploading = false;
+  saved = failed.length = 0;
+}
+const picker = document.getElementById("file"), card = document.getElementById("files-card");
+picker.onchange = () => {
+  addFiles(picker.files);
+  picker.value = "";  // so the same file can be chosen again
 };
+const hasFiles = e => e.dataTransfer.types.includes("Files");
+// A file dropped beside the panel must not make the browser open it.
+for (const type of ["dragover", "drop"])
+  window.addEventListener(type, e => { if (hasFiles(e)) e.preventDefault(); });
+card.addEventListener("dragover", e => { if (hasFiles(e)) card.classList.add("over"); });
+card.addEventListener("dragleave", e => { if (!card.contains(e.relatedTarget)) card.classList.remove("over"); });
+card.addEventListener("drop", e => {
+  card.classList.remove("over");
+  addFiles(e.dataTransfer.files);
+});
 function show(id, text) { document.getElementById(id).textContent = text ?? "–"; }
 async function refresh() {
   try {
